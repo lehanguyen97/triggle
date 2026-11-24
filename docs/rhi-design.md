@@ -73,3 +73,4 @@ Texture2D bindlessTex[] : register(t0, space1);
 | `apply_uniforms` | push-constant or UBO (hidden) | uniform bind group |
 | default-pass swapchain | acquire + dynamic rendering + resize | canvas texture view |
 | embedded GLSL strings | Slang `slangc -> .spv` | Slang `slangc -> .wgsl` |
+
