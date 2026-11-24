@@ -1,0 +1,10 @@
+# Local scratch (plans, notes) — docs/ is committed, .ai/ is not
+.ai/
+
+# Build tree (includes FetchContent sources under build/_deps)
+build/
+build-wasm/
+
+# clangd / editor cache
+.cache/
+compile_commands.json

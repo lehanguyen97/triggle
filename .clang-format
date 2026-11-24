@@ -1,0 +1,29 @@
+# Go/Rust-like style for C++: spaces (not Go tabs), snake_case names
+# (repo convention), uniform 1-level continuation indent, K&R braces,
+# sorted includes. Width is Rust-like (hard ColumnLimit, enforced by
+# clang-format) rather than Go-like (ColumnLimit 0, no reflow).
+#
+# Enforced in CI via `clang-format --dry-run --Werror`
+# (analog of `gofmt -l` / `cargo fmt --check`). clang-format cannot check
+# naming; snake_case is by convention (clang-tidy
+# readability-identifier-naming would enforce it).
+BasedOnStyle: LLVM
+
+IndentWidth: 2
+ContinuationIndentWidth: 2
+
+BreakBeforeBraces: Attach
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+
+ColumnLimit: 120
+
+AlignAfterOpenBracket: DontAlign
+AlignOperands: DontAlign
+AllowAllArgumentsOnNextLine: false
+SortIncludes: true
+
+PointerAlignment: Left
+SpaceBeforeParens: ControlStatements
+

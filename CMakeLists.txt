@@ -1,10 +1,41 @@
-cmake_minimum_required(VERSION 3.20)
-project(triggle_go VERSION 0.0.1 LANGUAGES C CXX)
+cmake_minimum_required(VERSION 3.20 FATAL_ERROR)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-# M0: core only. M1+: add SDL3 FetchContent, slangc custom command (see docs/implementation-plan.md).
+include(FetchContent)
+
+project(triggle_go)
+
+if (NOT IS_DIRECTORY $ENV{VULKAN_SDK})
+  MESSAGE(STATUS "Vulkan SDK not detected (Vulkan backend disabled until M1)")
+else()
+  MESSAGE(STATUS "Vulkan SDK in $ENV{VULKAN_SDK}")
+endif()
+
+include_directories(SYSTEM $ENV{VULKAN_SDK}/include)
+
+FetchContent_Declare(
+    SDL3
+    GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+    GIT_TAG release-3.4.8
+    OVERRIDE_FIND_PACKAGE
+)
+set(SDL_X11 OFF CACHE BOOL "" FORCE)
+set(SDL_SHARED ON CACHE BOOL "" FORCE)
+set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(
+    glm
+    GIT_REPOSITORY https://github.com/g-truc/glm.git
+    GIT_TAG 1.0.3
+)
+
+FetchContent_MakeAvailable(glm SDL3)
+
 add_library(core STATIC
   src/core/board.cpp
-)
-target_include_directories(core PUBLIC src)
+  src/core/board.h)
+target_compile_definitions(core PUBLIC
+  GLM_FORCE_RADIANS
+  GLM_FORCE_DEPTH_ZERO_TO_ONE)
+target_link_libraries(core PUBLIC glm)
