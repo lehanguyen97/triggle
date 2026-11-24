@@ -1,7 +1,7 @@
 # Game spec (carried over from `triggle/` — no Go here)
 
-Source of truth: `../triggle/game/board.go:1-411`, `../triggle/game/game.go:1-200`,
-`../triggle/ai/design.md`, `../triggle/ai/rubber-band-plan.md`, `../triggle/ai/gltf-rendering-api.md`.
+Source of truth: `../triggle-go/game/board.go:1-411`, `../triggle-go/game/game.go:1-200`,
+`../triggle-go/ai/design.md`, `../triggle-go/ai/rubber-band-plan.md`, `../triggle-go/ai/gltf-rendering-api.md`.
 
 ## 1. Board
 

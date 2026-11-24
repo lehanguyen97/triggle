@@ -66,9 +66,9 @@ Texture2D bindlessTex[] : register(t0, space1);
 - Vulkan enables `descriptorIndexing + BDA`; WebGPU stays on bound path
   (see `gpuweb/proposals/bindless.md`, `sized-binding-arrays.md`).
 
-## 6. Backend mapping (what changes from triggle/Sokol)
+## 6. Backend mapping (what changes from triggle-go/Sokol)
 
-| triggle/Sokol | RHI Vulkan | RHI WebGPU |
+| triggle-go/Sokol | RHI Vulkan | RHI WebGPU |
 |---|---|---|
 | `sg_make_buffer/image/sampler` | VMA + `uploadMesh` + immediate | Dawn `createBuffer/Texture` |
 | `sg_apply_bindings{views,samplers}` | `vkCmdBindDescriptorSets(0,1)` | `setBindGroup(0,1)` |

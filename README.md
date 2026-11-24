@@ -15,7 +15,7 @@ triggle-go/
     rhi/       RHI interface + vulkan/ + webgpu/ backends
     platform/  SDL3 window + main loop (native + emscripten)
   shaders/     Slang sources -> .spv + .wgsl (offline slangc)
-  assets/      board/piece meshes (glTF), symlink or copy from ../triggle/assets
+  assets/      board/piece meshes (glTF), symlink or copy from ../triggle-go/assets
 ```
 
 ## Rule
