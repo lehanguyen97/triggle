@@ -3,7 +3,7 @@
 3D chain-triangle board game. C++ game logic + C++ RHI (Vulkan + WebGPU backends).
 
 - Game spec: `docs/game-spec.md`
-- RHI: `docs/rhi-design.md` — WebGPU-shaped, Vulkan + WebGPU backends, bindless-ready
+- RHI: `docs/rhi-design.md` — SDL-shaped C++ (graphics+copy, 2 groups, explicit layout), Vulkan + WebGPU backends, PBR-ready, bindless-ready
 - Build order: `docs/implementation-plan.md` — learn-while-you-build milestones
 
 ```
