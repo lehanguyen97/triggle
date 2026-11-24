@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <map>
 #include <set>
+
 // M0 port of triggle/game/board.go — pure logic, no GPU includes.
 struct Vec3 { float x,y,z; };
 struct Peg { int q,r; Vec3 pos; };
