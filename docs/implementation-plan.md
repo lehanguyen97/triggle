@@ -1,42 +1,49 @@
 # Implementation plan — learn while building (C++, SDL3)
 
-Read in order, build in order. Each step is runnable.
+Each milestone is a runnable gate. Do not start M(n+1) until gate M(n) passes.
+Common commands: `cmake -B build && cmake --build build`,
+`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation ./build/triggle` from repo root.
 
-## M0 — skeleton (day 1)
+## M0 — core logic + tests (no GPU)
 
-- `src/{core/{board,game,camera},rhi/rhi.h,platform/sdl_main.cpp}`, `CMakeLists (SDL3 FetchContent)`.
-- Port `Board` (`newBoard/computeLines/computeTriangles/findLine/canPlace/placeBand/checkTriangles`)
-  as pure C++ with unit test (91 pegs, lines>0, place+claim on known triangle).
-- Learn: axial coords, `max(|q|,|r|,|s|)` constraint.
+Build: `src/core/{board.{h,cpp},camera.{h,cpp}}`, `tests/board_test.cpp` (assert framework TBD).
+Entry: `docs/game-spec.md §1` read. Exit gate:
+- `newBoard(5)`: 91 pegs / 174 lines / 145 tris (TC-01).
+- `canPlace` matrix (TC-02), triangle claim + score/turn (TC-03), replay determinism (TC-04).
+- `clang-format --dry-run --Werror` clean. Tag `m0`.
 
-## M1 — RHI stub + triangle (init + render loop, no graph)
+## M1 — RHI bring-up: triangle (one backend)
 
-- `rhi::Device::createBuffer/Texture/Pipeline/BindGroup/acquire/submit/present`
-  backed first by **one** backend (Vulkan on Linux, WebGPU elsewhere).
-- One `beginPass(CLEAR)->draw->endPass` with hardcoded MVP. Offline Slang quad shader
-  (`shaders/quad.slang -> quad.spv + quad.wgsl` via `slangc` custom command).
-- Learn: swapchain, fences/semaphores, deletion queue, dynamic rendering.
+Build: `src/rhi/rhi.h` (exact §1–2 of `rhi-design.md`), one backend
+(`rhi/vulkan/` on Linux else `rhi/webgpu/`), `src/platform/sdl_main.cpp`,
+`shaders/quad.slang -> quad.spv + quad.wgsl` via `slangc` CMake rule.
+Entry: game-spec vertex format fixed. Exit gate:
+- Window opens at 800×600, one `beginPass(CLEAR)->draw->endPass` triangle, resize safe
+  (`acquire==nullptr → resize → skip frame`), validation clean, no `libslang` linked.
+- Learn: swapchain, fences/semaphores, deletion queue, dynamic rendering. Tag `m1`.
 
-## M2 — chess scene (geometry + materials lite)
+## M2 — chess scene (Phong, 2 groups, 2 passes)
 
-- Static meshes (board fan, peg sphere, band quads: 3 segs/band, 12 verts/band),
-  pipeline builder, depth + resize, `GLOBAL(0)+MATERIAL(1)` groups, Phong.
-- `core::DrawContext = vector<RenderObject{indexCount,firstIndex,material,transform}>`,
-  `draw_geometry` sorted by material. Orbit camera + ray-sphere pick + click-click place.
-- Learn: VMA staging, growable descriptor allocator (1:1), `MaterialInstance{pipe,set,pass}`.
+Build: board fan + sphere peg + band quad generators (game-spec §2), `PipelineBuilder`,
+`GLOBAL(0)+MATERIAL(1)`, `DrawContext vector<RenderObject>` sorted by material,
+orbit camera + `pickPeg` + click-click place.
+Entry: M1 triangle green. Exit gate:
+- 91 pegs + board + bands render with correct depth; per-draw `bindGroup(1)` rebind;
+  `camDist∈[4,25]`; TC-05 (band mesh 12v/18i) + TC-06 (scripted placement) pass.
+- Learn: VMA staging, 1:1 descriptor allocator, `MaterialInstance`. Tag `m2`.
 
-## M3 — parity + polish
+## M3 — parity + polish (shadow + drag + glTF-prop)
 
-- Drag + preview mesh, scores/border colors, shadow pass (depth target, front-cull,
-  board excluded), cylinder pegs, glTF prop with RGBA image upload +
-  `material{baseColor,tex}` + UVs.
-- Learn: shadow `lightVP` ortho, sampler-compare, alpha/mask vs blend.
+Build: shadow depth target (`CullFront`, board excluded), drag + preview mesh
+(`y=0.07`), scores/border colors, cylinder pegs, RGBA upload +
+`material{baseColor,tex}` + UV pipeline variant.
+Entry: M2 scene green. Exit gate:
+- Shadow visibly darkens peg contact; preview shows during drag; invalid click clears
+  without mutation; glTF prop draws textured; validation + sync-validation clean. Tag `m3`.
 
-## M4 — bindless door (only if draws hurt)
+## M4 — bindless door (exercise only)
 
-- Reserve `binding(0)` index table, add `GetIndex` stub, `#ifdef BINDLESS` Slang branch.
-  Pack `MaterialID`s into shared slabs. Chess (~100 draws) will not need this —
-  implement only as exercise.
-
-Each milestone: `cmake -B build && cmake --build build`, validation layers on,
-`./build/triggle` from repo root (`assets/` CWD). Tag `m0..m4`.
+Build: reserve `binding(0)` index table, `getIndex` real impl, `#ifdef BINDLESS`
+Slang branch, slab allocator (1 group per N materials). Entry: M3 green.
+Exit gate: same pixels with `BINDLESS=1`; draws/frame and `setBindGroup` calls logged
+to prove re-bind reduction. Skip if chess stays ~100 draws — document decision. Tag `m4`.

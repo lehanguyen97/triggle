@@ -57,4 +57,3 @@ https://vkguide.dev/docs/new_vkguide/chapter_1).
 - M3 scene/camera/glTF: https://vkguide.dev/docs/new_vkguide/chapter_5 ,
   https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
 
-> Links verified 2026-11-24 via DeepSeek V4.1 Flash (3 subagents fetching each URL).

@@ -1,76 +1,114 @@
-# RHI design (Vulkan + WebGPU, bindless-ready)
+# RHI design (normative v1)
 
-`core/` speaks WebGPU-shaped verbs; `rhi/vulkan|webgpu` translate.
-Prior art: sokol_gfx (`sg_bindings`, `sg_begin_pass`), SDL3 GPU
-(`BeginGPURenderPass`, `BindGPU*`, `PushGPU*`), Bevy `AsBindGroup` + bindless slabs,
-vkguide ch-4 (`DescriptorAllocatorGrowable`, `MaterialInstance`, `DrawContext`).
+`core/` includes only `rhi/rhi.h`. Backends `rhi/vulkan/*`, `rhi/webgpu/*`
+implement it. Wire format version `RHI_CMD_VERSION = 1`.
 
-## 1. Handles (never raw Vk/WGPU in core)
+## 1. Types
 
 ```cpp
-using RBuffer=uint32_t, RTexture=uint32_t, RBindGroup=uint32_t; // 0 = null
-struct RBufferDesc { size_t size; Usage usage; }; // VERTEX|INDEX|UNIFORM|STORAGE
-struct RTextureDesc { Format fmt; uint32_t w,h,mips; Usage u; }; // SAMPLED|TARGET|DEPTH
-struct RShaderBlob { const void* spv; size_t spvSize; const void* wgsl; size_t wgslSize; };
-struct RBindGroupLayout { Slot slots[3]; }; // 0:GLOBAL 1:MATERIAL 2:OBJECT (2 reserved)
+// src/rhi/rhi.h
+using RHandle = uint32_t;               // 0 = null; upper 16 bits = generation
+enum class RUse : uint8_t { Vertex=1, Index=2, Uniform=4, Storage=8 };
+enum class RFmt : uint8_t { RGBA8_SRGB, RGBA8_UNORM, D32F, BC7_SRGB /* deferred */ };
+enum class RLoad : uint8_t { Clear, Load, DontCare };
+enum class RStore : uint8_t { Store, Discard };
+enum class RPass : uint8_t { Shadow, Main };   // fixed order Shadow->Main in v1
+enum class RErr : int32_t { Ok=0, BadHandle=-1, BadState=-2, OOM=-3, DeviceLost=-4 };
+
+struct RBufferDesc { size_t size; RUse use; bool hostVisible; };
+struct RTextureDesc { RFmt fmt; uint32_t w,h,mips; bool sampled, target, depth; };
+struct RShaderBlob { const uint8_t* spv; size_t spvSize;   // Vulkan backend
+                     const uint8_t* wgsl; size_t wgslSize; // WebGPU backend
+                     const char* vsEntry; const char* fsEntry; };  // "main"
+struct RVertexAttr { uint8_t slot; uint8_t fmt; };  // fmt: 0=F32,1=F32x2,2=F32x3,3=F32x4
+struct RPipelineDesc { RHandle shader; uint32_t stride; RVertexAttr attrs[4]; uint8_t attrCount;
+  bool depthTest; bool depthWrite; uint8_t cull; /*0 none 1 front 2 back*/ bool blend; };
+struct RGroupLayout { uint8_t bindings; /* bitmask of bound slots in group */ };
+struct RPassDesc { RPass id; RHandle color; /*0=swapchain*/ RHandle depth; /*0=none*/
+  RLoad loadC, loadD; RStore storeC, storeD; float clearC[4]; float clearD; };
+struct RClear { float c[4]; float d; };
 ```
 
-Vulkan backend owns a growable descriptor allocator, buffer-device-address lowering,
-barrier insertion. WebGPU backend is ~1:1 passthrough. Both behind same `Device`.
+Vertex layout v1 (Phong, matches game-spec §2): slot0 `F32x3 pos`, slot1 `F32x3 nrm`,
+slot2 `F32x4 col`, stride 40. `SHALL` be the only layout until M3 glTF UVs.
 
-## 2. Passes (only 2 for chess — no rendergraph)
+Bind groups v1: group 0 = GLOBAL (`viewProj mat4` 64B @0, `lightVP mat4` 64B @64,
+`shadowMap texture+sampler` @1); group 1 = MATERIAL (`params vec4[4]` 64B @0,
+optional `albedoTex+smp` @1). Group 2 reserved for OBJECT/push. `binding(0)` of
+every group reserved for the future bindless index table (`M4`).
+
+## 2. Device interface (all `RErr` returns; `0` handle = failure)
 
 ```cpp
-struct PassDesc { RTexture color, depth; LoadOp load; StoreOp store; ClearValue clear; };
-cmd.beginPass(desc); cmd.bindPipeline(p); cmd.bindGroup(0,global); // once
-for (obj : drawList) { cmd.bindGroup(1,obj.material); cmd.push({mvp}); cmd.drawIndexed(obj); }
-cmd.endPass(); queue.submit(); queue.present();
+class Device {
+ public:
+  virtual RErr init(void* sdlWindow) = 0;                    // creates instance/device/swapchain
+  virtual RErr resize(uint32_t w, uint32_t h) = 0;           // recreates targets; MAY stall
+  virtual RHandle createBuffer(const RBufferDesc&) = 0;
+  virtual RHandle createTexture(const RTextureDesc&) = 0;
+  virtual RHandle createSampler(bool linear, bool compare) = 0;
+  virtual RHandle createShader(const RShaderBlob&) = 0;      // offline bytes; no compile
+  virtual RHandle createPipeline(const RPipelineDesc&) = 0;  // immutable; cache in core
+  virtual RHandle createGroup(uint8_t group, RHandle* res, size_t n) = 0; // 1:1 material today
+  virtual RErr upload(RHandle dst, size_t off, const void*, size_t) = 0; // staging inside
+  virtual RErr destroy(RHandle) = 0;                        // deferred to frame end
+  virtual Cmd* acquire() = 0;                               // nullptr on resize-needed
+  virtual RErr submitAndPresent(Cmd*) = 0;
+  virtual int getIndex(RHandle) { return -1; }               // bindless stub until M4
+};
+class Cmd {
+ public:
+  virtual void beginPass(const RPassDesc&) = 0;
+  virtual void bindPipeline(RHandle) = 0;      // resets current groups (sokol parity)
+  virtual void bindGroup(uint8_t group, RHandle) = 0;
+  virtual void bindVertex(RHandle) = 0;
+  virtual void bindIndex(RHandle) = 0;
+  virtual void push(const void*, size_t) = 0;  // ≤128B; Vulkan=push-const/UBO, WebGPU=uniform
+  virtual void drawIndexed(uint32_t base, uint32_t count, uint32_t inst=1) = 0;
+  virtual void endPass() = 0;
+};
 ```
 
-One frame = shadow pass + main pass, recorded into a single command stream and
-submitted once per frame (one upload + one submit boundary call).
+State machine (violations return `BadState` in debug, ignored in release):
+`acquire → beginPass → {bindPipeline→bindGroup*→bindVertex/bindIndex→push→drawIndexed}* → endPass → submitAndPresent`.
+`bindPipeline SHALL` reset current groups. `drawIndexed SHALL` use last bound
+pipeline + groups + buffers. Pass order v1 `SHALL` be `Shadow, Main`.
 
-## 3. Binding model (bind today, bindless slot later)
+## 3. Frame extension point (>2 passes)
 
-Today (1 material = 1 bind group):
-```
-global: viewProj, lightVP, shadowMap          // set 0, bound once
-material: params + albedoTex + sampler        // set 1, rebound per draw
-later: uniforms[table[slot].mat] + globalHeap[table[slot].tex]
-```
+Replace the hardcoded 2-call sequence with:
 
-Shader (Slang, offline — no runtime compile):
-```slang
-// bind path (both backends)
-[[vk::binding(0,0)]] ConstantBuffer<Global> g;
-// bindless path (vulkan only, #ifdef BINDLESS)
-Texture2D bindlessTex[] : register(t0, space1);
+```cpp
+struct PassNode { RPassDesc desc; RHandle reads[4]; RHandle writes[2]; };
+// v1: nodes = {{shadow},{main}} executed in order.
+// later: FrameGraph::compile(nodes) -> topo-sort by reads/writes, cull
+//   unreferenced, alias transient targets, then execute. Backends unchanged.
 ```
 
-## 4. Uploads + lifetime
+Promotion rule: add the graph when a 3rd dependent pass lands or transients need
+aliasing — not before.
 
-- Mesh/texture upload: staging buffer + copy pass. Immediate-submit for init,
-  reuse per-frame bulk copy for uniforms.
-- Lifetime: per-frame deletion queue + handle generation counter (stale IDs are
-  rejected). Deferred free at frame end.
+## 4. Backend mapping (normative calls)
 
-## 5. Bindless — reserved, not built
-
-- `binding(0)` = index table `array<MaterialBindings{mat,tex,smp}>` (slab pattern:
-  N materials share one bind group, per-draw slot varies).
-- `MaterialID -> BindGroup` 1:1 today; slab packs N later (small demo limits for
-  testing, large platform-tuned limits in prod, e.g. tighter on Metal).
-  `GetDescriptorIndex()` stub returns -1 until then.
-- Vulkan enables `descriptorIndexing + BDA`; WebGPU stays on bound path
-  (see WebGPU `bindless` + `sized-binding-arrays` proposals).
-
-## 6. Backend mapping (prior Sokol prototype -> RHI)
-
-| Sokol prototype | RHI Vulkan | RHI WebGPU |
+| RHI | Vulkan (`rhi/vulkan`) | WebGPU (`rhi/webgpu`, Dawn) |
 |---|---|---|
-| `make_buffer/image/sampler` | VMA + staging + immediate submit | `createBuffer/Texture` |
-| `apply_bindings{views,samplers}` | `vkCmdBindDescriptorSets(0,1)` | `setBindGroup(0,1)` |
-| `apply_uniforms` | push-constant or UBO (hidden) | uniform bind group |
-| default-pass swapchain | acquire + dynamic rendering + resize | canvas texture view |
-| embedded GLSL strings | Slang `slangc -> .spv` | Slang `slangc -> .wgsl` |
+| `init` | `vkCreateInstance/Device`, VMA, swapchain, `DescriptorAllocatorGrowable` | `wgpuInstanceRequestAdapter/Device`, `surfaceConfigure` |
+| `createBuffer` | VMA `vkCreateBuffer` + immediate staging copy | `deviceCreateBuffer` + `queueWriteBuffer` |
+| `beginPass(shadow)` | `vkCmdBeginRendering` depth-only, `CLEAR 1.0` | `encoderBeginRenderPass` depth-only |
+| `beginPass(main)` | `vkCmdBeginRendering` color+depth, dynamic viewport/scissor | swapchain `getCurrentTextureView` + color+depth |
+| `bindGroup(0/1)` | `vkCmdBindDescriptorSets` sets 0/1 | `passEncoderSetBindGroup(0/1)` |
+| `push` | push-constant (or UBO fallback) | uniform buffer write |
+| `drawIndexed` | `vkCmdDrawIndexed` | `passEncoderDrawIndexed` |
+| `submitAndPresent` | `vkQueueSubmit2` + `vkQueuePresentKHR` | `queueSubmit` + canvas present |
+| barriers | explicit `vkCmdPipelineBarrier2` inside begin/end | none (implicit) |
 
+Vulkan `SHALL` enable `descriptorIndexing` + `bufferDeviceAddress` at device
+creation (bindless-ready) but `SHALL NOT` use them in v1 paths.
+
+## 5. Errors + validation
+
+- Handles carry generation; stale use returns `BadHandle`. `destroy` defers to
+  frame end (deletion queue). Debug builds run Vulkan validation
+  (`VK_LAYER_KHRONOS_validation` + sync validation) and `Dawn` wire errors to stderr.
+- `acquire` returning `nullptr` means resize/out-of-date: caller `SHALL` call
+  `resize()` and skip the frame. Present `SHALL` tolerate `suboptimal`.
