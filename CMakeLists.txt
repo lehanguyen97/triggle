@@ -35,6 +35,8 @@ FetchContent_MakeAvailable(glm SDL3)
 add_library(core STATIC
   src/core/board.cpp
   src/core/board.h
+  src/core/camera.cpp
+  src/core/camera.h
   src/core/picking.h
   src/core/board_debug.cpp
   src/core/board_debug.h)
@@ -42,3 +44,14 @@ target_compile_definitions(core PUBLIC
   GLM_FORCE_RADIANS
   GLM_FORCE_DEPTH_ZERO_TO_ONE)
 target_link_libraries(core PUBLIC glm)
+
+enable_testing()
+add_executable(tests
+  tests/board_test.cpp
+  tests/camera_test.cpp
+  tests/test_assert.h
+  tests/test_cases.h
+  tests/test_main.cpp)
+target_include_directories(tests PRIVATE src/core)
+target_link_libraries(tests PRIVATE core)
+add_test(NAME m0_core COMMAND tests)
