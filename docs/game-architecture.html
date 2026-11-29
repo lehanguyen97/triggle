@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Triggle game-component architecture</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --ink: #e6edf5;
+    --muted: #aab7c6;
+    --line: #3a4654;
+    --paper: #10151b;
+    --soft: #1b232c;
+    --panel: #151b22;
+    --accent: #5dd6ae;
+    --interface: #68c6ff;
+    --designed: #c5a3ff;
+    --proposed: #e0aa4e;
+    --external: #ff8077;
+    --arrow: #b8c4d0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--paper);
+    font: 18px/1.65 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 28px 64px; }
+  h1 { font-size: 2.35rem; line-height: 1.2; margin: 0 0 12px; }
+  h2 { font-size: 1.65rem; line-height: 1.3; margin: 48px 0 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.2rem; line-height: 1.35; margin: 28px 0 10px; }
+  h4 { margin: 0 0 8px; font-size: 1.05rem; }
+  p, li { max-width: 82ch; }
+  a { color: #76caff; }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 0.88em; overflow-wrap: anywhere; }
+  .lead { color: var(--muted); font-size: 1.08rem; }
+  .summary, .note {
+    padding: 16px 20px;
+    margin: 20px 0;
+    border-left: 5px solid var(--accent);
+    background: #14352b;
+  }
+  .note { border-left-color: var(--proposed); background: #352b17; }
+  .source-link { display: inline-block; margin: 8px 0 16px; font-weight: 650; }
+  .toc { columns: 2; column-gap: 36px; padding-left: 24px; }
+  .tag {
+    display: inline-block;
+    padding: 0 7px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    font-weight: 750;
+    line-height: 1.7;
+    letter-spacing: 0.035em;
+    vertical-align: 0.08em;
+    white-space: nowrap;
+  }
+  .implemented { color: var(--accent); }
+  .interface { color: var(--interface); }
+  .designed { color: var(--designed); }
+  .proposed { color: var(--proposed); }
+  .external { color: var(--external); }
+  .deferred { color: var(--muted); }
+  .legend { display: flex; flex-wrap: wrap; gap: 9px 16px; padding: 0; list-style: none; }
+  .legend li { margin: 0; }
+  figure { margin: 24px 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  figure svg { display: block; width: 100%; height: auto; }
+  .diagram { overflow-x: auto; }
+  figure svg.arch { min-width: 900px; }
+  figcaption { margin-top: 10px; color: var(--muted); font-size: 0.92rem; }
+  .lane-label { fill: var(--muted); font: 700 13px system-ui, sans-serif; letter-spacing: 0.12em; }
+  .box rect { fill: var(--soft); stroke-width: 2.2; }
+  .box.designed rect { stroke: var(--designed); stroke-dasharray: 8 4; }
+  .box.proposed rect { stroke: var(--proposed); stroke-dasharray: 2 4; }
+  .box.interface rect { stroke: var(--interface); stroke-width: 3; }
+  .box-title { fill: var(--ink); font: 650 16px system-ui, sans-serif; }
+  .box-subtitle { fill: var(--muted); font: 13px system-ui, sans-serif; }
+  .box-status { font: 750 11px system-ui, sans-serif; letter-spacing: 0.045em; }
+  .box.designed .box-status { fill: var(--designed); }
+  .box.proposed .box-status { fill: var(--proposed); }
+  .box.interface .box-status { fill: var(--interface); }
+  .flow-line { fill: none; stroke: var(--arrow); stroke-width: 1.8; }
+  .arrow-label { fill: var(--arrow); font: 12px system-ui, sans-serif; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; margin: 18px 0; width: 100%; }
+  .scroll table { min-width: 680px; }
+  .reuse-table th:first-child, .reuse-table td:first-child { width: 24%; min-width: 210px; }
+  caption { text-align: left; color: var(--muted); margin-bottom: 7px; }
+  th, td { border: 1px solid var(--line); padding: 9px 12px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); }
+  tr { break-inside: avoid; }
+  .formula {
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 18px 0;
+    padding: 12px 18px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--soft);
+    text-align: center;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.95rem;
+  }
+  .flow-grid, .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .flow-card { padding: 16px 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); break-inside: avoid; }
+  .flow-card h3 { margin-top: 0; }
+  .sequence { list-style: none; padding: 0; margin: 14px 0 0; counter-reset: flow; }
+  .sequence li { counter-increment: flow; display: grid; grid-template-columns: 30px 1fr; gap: 8px; margin: 0 0 13px; }
+  .sequence li::before { content: counter(flow); display: grid; place-items: center; width: 25px; height: 25px; border: 1px solid var(--interface); border-radius: 50%; color: var(--interface); font-size: 0.8rem; font-weight: 750; }
+  .route { font-weight: 650; }
+  .route + p { margin: 3px 0 0; color: var(--muted); font-size: 0.91rem; }
+  details { margin: 18px 0; padding: 12px 18px; border: 1px solid var(--line); border-radius: 8px; }
+  summary { cursor: pointer; font-weight: 650; }
+  .small { font-size: 0.92rem; color: var(--muted); }
+  .nowrap { white-space: nowrap; }
+  @media (max-width: 720px) {
+    body { font-size: 16px; }
+    main { padding: 22px 14px 42px; }
+    h1 { font-size: 1.9rem; }
+    h2 { margin-top: 36px; }
+    .toc { columns: 1; }
+    .flow-grid, .two-col { grid-template-columns: 1fr; }
+    figure { padding: 7px; }
+    th, td { padding: 7px 9px; }
+  }
+  @media print {
+    :root {
+      color-scheme: light;
+      --ink: #111820;
+      --muted: #35404b;
+      --line: #737d86;
+      --paper: #ffffff;
+      --soft: #f1f3f5;
+      --panel: #ffffff;
+      --accent: #116746;
+      --interface: #075e91;
+      --designed: #62418c;
+      --proposed: #79500a;
+      --external: #9b2d27;
+      --arrow: #303a44;
+    }
+    body { font-size: 11pt; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    main { max-width: none; padding: 0; }
+    .summary { background: #e6f3ed; }
+    .note { background: #f7efdd; }
+    a { color: inherit; }
+    figure, .flow-card, .summary, .note { break-inside: avoid; }
+    h2, h3 { break-after: avoid; }
+    .diagram, .scroll, .formula { overflow: visible; }
+    .scroll table { min-width: 0; }
+    .reuse-table th:first-child, .reuse-table td:first-child { min-width: 0; }
+    figure svg.arch { min-width: 0; }
+    .toc { columns: 2; }
+  }
+</style>
+</head>
+<body>
+<main>
+<h1>Triggle game-component architecture</h1>
+<p class="lead">A status-honest component map and runtime guide for a small, unlit, <span class="nowrap">playable C++ prototype</span>. Planned boxes are not claims that systems exist.</p>
+<a class="source-link" href="game-architecture.md">Canonical Markdown source: docs/game-architecture.md</a>
+
+<div class="summary" id="baseline">
+  <b>Current-tree baseline:</b> <code>board.cpp</code> is empty. Board and picking are declarations; ASCII debug helpers have bodies; CMake defines only a core library. There is no executable, renderer, camera implementation, RHI backend, shader, real asset, or repository test.
+</div>
+<div class="note"><b>Prototype evidence:</b> <code>origin/wasm-go</code> and both sibling repositories were inspected read-only. Their code is external prototype material, not integrated or production-certified. No root license was found, so reuse rests on project-owner approval (2026-11-29), not an upstream grant; the Sascha Willems MIT notice on the Vulkan shader must still be retained and followed, and dependency licenses are audited separately before import.</div>
+
+<nav aria-label="Contents">
+  <ol class="toc">
+    <li><a href="#status">Status and reading rules</a></li>
+    <li><a href="#components">High-level component map</a></li>
+    <li><a href="#ownership">Ownership and picking</a></li>
+    <li><a href="#flows">Runtime flows</a></li>
+    <li><a href="#reuse">Prototype reuse</a></li>
+    <li><a href="#slice">First slice and deferrals</a></li>
+    <li><a href="#tests">Tests and debug gates</a></li>
+  </ol>
+</nav>
+
+<section id="status">
+<h2>1. Status and reading rules</h2>
+<ul class="legend" aria-label="Component status legend">
+  <li><span class="tag implemented">IMPLEMENTED</span> definition exists here; not necessarily tested</li>
+  <li><span class="tag interface">INTERFACE ONLY</span> declaration exists; implementation absent</li>
+  <li><span class="tag designed">DESIGNED</span> specified or approved; code absent</li>
+  <li><span class="tag proposed">PROPOSED</span> recommended decomposition; no existing API</li>
+  <li><span class="tag external">EXTERNAL PROTOTYPE</span> inspected elsewhere; not integrated</li>
+</ul>
+<p>In the SVG, interface boxes have a solid outline, designed boxes a long dashed outline, and proposed boxes a dotted outline. The status word inside every box is authoritative; color and line style are redundant cues.</p>
+<div class="scroll">
+<table>
+  <caption>Current evidence versus planned contracts</caption>
+  <thead><tr><th scope="col">Current path</th><th scope="col">Observed evidence</th><th scope="col">Status</th></tr></thead>
+  <tbody>
+    <tr><td><code>src/core/board.h</code> + empty <code>board.cpp</code></td><td>Board data and declarations, including <code>pieces_remaining</code>, <code>finished</code>, <code>Board(n,tokens_per_player=21)</code>, <code>has_scoring_move()</code>, and <code>winners()</code>; no definitions.</td><td><span class="tag interface">INTERFACE ONLY</span></td></tr>
+    <tr><td><code>src/core/picking.h</code></td><td>Ray/hit types and direct analytic-picker declaration, no implementation.</td><td><span class="tag interface">INTERFACE ONLY</span></td></tr>
+    <tr><td><code>src/core/board_debug.cpp</code></td><td>ASCII board/band/edge-owner views.</td><td><span class="tag implemented">IMPLEMENTED</span> untested</td></tr>
+    <tr><td>SDL, Camera, Scene, meshes, renderer, RHI, tests</td><td>Named in specifications or this architecture only.</td><td><span class="tag designed">DESIGNED</span> / <span class="tag proposed">PROPOSED</span></td></tr>
+  </tbody>
+</table>
+</div>
+</section>
+
+<section id="components">
+<h2>2. High-level component and layer diagram</h2>
+<figure class="diagram">
+<svg class="arch" viewBox="0 0 1120 860" role="img" aria-labelledby="arch-title arch-desc" xmlns="http://www.w3.org/2000/svg">
+  <title id="arch-title">Triggle component layers and directed ownership or data flow</title>
+  <desc id="arch-desc">SDL feeds input and the RHI device. Input routes camera gestures and left board gestures. GameSession owns Board and uses PegPicker and RaycastBackend. Board anchors, primitive meshes, and asset descriptors feed BoardScenePresenter, which updates Scene, RenderResources, and colliders. Scene and Camera feed RenderExtractor, then UnlitRenderer records commands to Device. Every box includes a textual implementation status.</desc>
+  <defs>
+    <marker id="arch-arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L9,4.5 L0,9 z" fill="#b8c4d0"/>
+    </marker>
+  </defs>
+  <text class="lane-label" x="30" y="25">PLATFORM</text>
+  <text class="lane-label" x="30" y="205">GAME + PICKING</text>
+  <text class="lane-label" x="30" y="485">BOARD-AWARE PRESENTATION</text>
+  <text class="lane-label" x="30" y="695">RENDER EXTRACTION + RHI</text>
+<path id="flow-app-input" class="flow-line" d="M250 90 H310" marker-end="url(#arch-arrow)"/>
+<path id="flow-input-camera" class="flow-line" d="M530 90 H590" marker-end="url(#arch-arrow)"/>
+<path id="flow-input-session" class="flow-line" d="M420 140 V220" marker-end="url(#arch-arrow)"/>
+<path id="flow-camera-session" class="flow-line" d="M700 140 V175 H510 V220" marker-end="url(#arch-arrow)"/>
+<path id="flow-session-board" class="flow-line" d="M530 270 H590" marker-end="url(#arch-arrow)"/>
+<path id="flow-session-picker" class="flow-line" d="M310 270 H250" marker-end="url(#arch-arrow)"/>
+<path id="flow-picker-backend" class="flow-line" d="M140 320 V370" marker-end="url(#arch-arrow)"/>
+<path id="flow-session-presenter" class="flow-line" d="M460 320 V365 H650 V500" marker-end="url(#arch-arrow)"/>
+<path id="flow-board-presenter" class="flow-line" d="M700 320 V500" marker-end="url(#arch-arrow)"/>
+<path id="flow-assets-presenter" class="flow-line" d="M980 140 V450 H790 V500" marker-end="url(#arch-arrow)"/>
+<path id="flow-factory-builder" class="flow-line" d="M250 550 H310" marker-end="url(#arch-arrow)"/>
+<path id="flow-builder-presenter" class="flow-line" d="M530 550 H590" marker-end="url(#arch-arrow)"/>
+<path id="flow-presenter-scene" class="flow-line" d="M810 550 H870" marker-end="url(#arch-arrow)"/>
+<path id="flow-presenter-backend" class="flow-line" d="M590 585 H555 V640 H15 V420 H30" marker-end="url(#arch-arrow)"/>
+<path id="flow-presenter-resources" class="flow-line" d="M650 600 V665 H140 V710" marker-end="url(#arch-arrow)"/>
+<path id="flow-scene-extractor" class="flow-line" d="M980 600 V710" marker-end="url(#arch-arrow)"/>
+<path id="flow-extractor-renderer" class="flow-line" d="M870 760 H810" marker-end="url(#arch-arrow)"/>
+<path id="flow-renderer-device" class="flow-line" d="M590 760 H530" marker-end="url(#arch-arrow)"/>
+<path id="flow-resources-renderer" class="flow-line" d="M140 810 V840 H700 V810" marker-end="url(#arch-arrow)"/>
+<path id="flow-camera-extractor" class="flow-line" d="M760 140 V190 H1110 V760 H1090" marker-end="url(#arch-arrow)"/>
+<g class="box designed" data-status="DESIGNED">
+  <rect x="30" y="40" width="220" height="100" rx="9"/>
+  <text class="box-title" x="44" y="67">SDL3 Application</text>
+  <text class="box-subtitle" x="44" y="90">lifecycle · events · timing</text>
+  <text class="box-status" x="44" y="118">DESIGNED</text>
+</g>
+<g class="box proposed" data-status="PROPOSED">
+  <rect x="310" y="40" width="220" height="100" rx="9"/>
+  <text class="box-title" x="324" y="67">InputController</text>
+  <text class="box-subtitle" x="324" y="90">raw gesture routing</text>
+  <text class="box-status" x="324" y="118">PROPOSED</text>
+</g>
+<g class="box designed" data-status="DESIGNED">
+  <rect x="590" y="40" width="220" height="100" rx="9"/>
+  <text class="box-title" x="604" y="67">Camera</text>
+  <text class="box-subtitle" x="604" y="90">orbit · projection · PickRay</text>
+  <text class="box-status" x="604" y="118">DESIGNED</text>
+</g>
+<g class="box proposed" data-status="PROPOSED">
+  <rect x="870" y="40" width="220" height="100" rx="9"/>
+  <text class="box-title" x="884" y="67">Asset descriptors</text>
+  <text class="box-subtitle" x="884" y="90">built-in prototype metadata</text>
+  <text class="box-status" x="884" y="118">PROPOSED</text>
+</g>
+<g class="box interface" data-status="INTERFACE + DESIGNED">
+  <rect x="30" y="220" width="220" height="100" rx="9"/>
+  <text class="box-title" x="44" y="247">PegPicker</text>
+  <text class="box-subtitle" x="44" y="270">game hit-to-peg mapping</text>
+  <text class="box-status" x="44" y="298">INTERFACE + DESIGNED</text>
+</g>
+<g class="box proposed" data-status="PROPOSED">
+  <rect x="310" y="220" width="220" height="100" rx="9"/>
+  <text class="box-title" x="324" y="247">GameSession</text>
+  <text class="box-subtitle" x="324" y="270">selection · candidates · reset</text>
+  <text class="box-status" x="324" y="298">PROPOSED</text>
+</g>
+<g class="box interface" data-status="INTERFACE ONLY">
+  <rect x="590" y="220" width="220" height="100" rx="9"/>
+  <text class="box-title" x="604" y="247">Board</text>
+  <text class="box-subtitle" x="604" y="270">rules · tokens · terminal</text>
+  <text class="box-status" x="604" y="298">INTERFACE ONLY</text>
+</g>
+<g class="box designed" data-status="DESIGNED">
+  <rect x="30" y="370" width="220" height="100" rx="9"/>
+  <text class="box-title" x="44" y="397">RaycastBackend</text>
+  <text class="box-subtitle" x="44" y="420">stable IDs · nearest hits</text>
+  <text class="box-status" x="44" y="448">DESIGNED</text>
+</g>
+<g class="box proposed" data-status="PROPOSED">
+  <rect x="30" y="500" width="220" height="100" rx="9"/>
+  <text class="box-title" x="44" y="527">PrimitiveMeshFactory</text>
+  <text class="box-subtitle" x="44" y="550">Board-free local meshes</text>
+  <text class="box-status" x="44" y="578">PROPOSED</text>
+</g>
+<g class="box designed" data-status="DESIGNED">
+  <rect x="310" y="500" width="220" height="100" rx="9"/>
+  <text class="box-title" x="324" y="527">BoardMeshBuilder</text>
+  <text class="box-subtitle" x="324" y="550">Board-aware CPU geometry</text>
+  <text class="box-status" x="324" y="578">DESIGNED</text>
+</g>
+<g class="box proposed" data-status="PROPOSED">
+  <rect x="590" y="500" width="220" height="100" rx="9"/>
+  <text class="box-title" x="604" y="527">BoardScenePresenter</text>
+  <text class="box-subtitle" x="604" y="550">mapping · dirty flags · sync</text>
+  <text class="box-status" x="604" y="578">PROPOSED</text>
+</g>
+<g class="box proposed" data-status="PROPOSED">
+  <rect x="870" y="500" width="220" height="100" rx="9"/>
+  <text class="box-title" x="884" y="527">Scene</text>
+  <text class="box-subtitle" x="884" y="550">local/world transforms</text>
+  <text class="box-status" x="884" y="578">PROPOSED</text>
+</g>
+<g class="box proposed" data-status="PROPOSED">
+  <rect x="30" y="710" width="220" height="100" rx="9"/>
+  <text class="box-title" x="44" y="737">RenderResources</text>
+  <text class="box-subtitle" x="44" y="760">uploads · RHandle lifetimes</text>
+  <text class="box-status" x="44" y="788">PROPOSED</text>
+</g>
+<g class="box designed" data-status="DESIGNED">
+  <rect x="310" y="710" width="220" height="100" rx="9"/>
+  <text class="box-title" x="324" y="737">RHI Device</text>
+  <text class="box-subtitle" x="324" y="760">window/resize from SDL</text>
+  <text class="box-status" x="324" y="788">DESIGNED</text>
+</g>
+<g class="box proposed" data-status="PROPOSED">
+  <rect x="590" y="710" width="220" height="100" rx="9"/>
+  <text class="box-title" x="604" y="737">UnlitRenderer</text>
+  <text class="box-subtitle" x="604" y="760">one color/depth pass</text>
+  <text class="box-status" x="604" y="788">PROPOSED</text>
+</g>
+<g class="box proposed" data-status="PROPOSED">
+  <rect x="870" y="710" width="220" height="100" rx="9"/>
+  <text class="box-title" x="884" y="737">RenderExtractor</text>
+  <text class="box-subtitle" x="884" y="760">DrawContext from Scene</text>
+  <text class="box-status" x="884" y="788">PROPOSED</text>
+</g>
+<text class="arrow-label" x="280" y="78" text-anchor="middle">events</text>
+<text class="arrow-label" x="560" y="78" text-anchor="middle">orbit / zoom</text>
+<text class="arrow-label" x="435" y="184" text-anchor="start">left gestures</text>
+<text class="arrow-label" x="605" y="164" text-anchor="middle">PickRay</text>
+<text class="arrow-label" x="560" y="258" text-anchor="middle">owns</text>
+<text class="arrow-label" x="280" y="258" text-anchor="middle">pick</text>
+<text class="arrow-label" x="152" y="350" text-anchor="start">nearest query</text>
+<text class="arrow-label" x="555" y="354" text-anchor="middle">accepted move / reset</text>
+<text class="arrow-label" x="712" y="404" text-anchor="start">anchors / topology</text>
+<text class="arrow-label" x="1065" y="438" text-anchor="end">asset metadata</text>
+<text class="arrow-label" x="280" y="538" text-anchor="middle">local mesh</text>
+<text class="arrow-label" x="560" y="538" text-anchor="middle">CPU mesh</text>
+<text class="arrow-label" x="840" y="538" text-anchor="middle">spawn / sync</text>
+<text class="arrow-label" x="292" y="629" text-anchor="middle">collider updates</text>
+<text class="arrow-label" x="398" y="654" text-anchor="middle">mesh upload / update</text>
+<text class="arrow-label" x="992" y="660" text-anchor="start">world transforms</text>
+<text class="arrow-label" x="840" y="748" text-anchor="middle">DrawContext</text>
+<text class="arrow-label" x="560" y="748" text-anchor="middle">Cmd</text>
+<text class="arrow-label" x="420" y="829" text-anchor="middle">RHandles / meshes</text>
+<text class="arrow-label" x="930" y="179" text-anchor="middle">view_proj</text>
+</svg>
+<figcaption>Arrows point in the labeled call, ownership, or data direction. BoardScenePresenter—not Board—owns presentation dirty flags. RenderResources owns GPU handles; Scene owns entities and transforms. On narrow screens, scroll this figure horizontally; the textual flows below contain the same relationships.</figcaption>
+</figure>
+<details>
+<summary>Read the component map as text</summary>
+<p>SDL3 Application → InputController → GameSession → Board. InputController also drives Camera; Camera supplies PickRay values. GameSession calls PegPicker → RaycastBackend. Board anchors + PrimitiveMeshFactory/BoardMeshBuilder output + asset descriptors + accepted moves feed BoardScenePresenter. Presenter updates Scene, RenderResources, and RaycastBackend. Scene + Camera → RenderExtractor → UnlitRenderer → Device; RenderResources supplies live handles.</p>
+</details>
+<div class="note"><b>Dependency boundary:</b> Board depends only on the C++ standard library and GLM. It never includes SDL, Vulkan, WebGPU, Scene, a physics API, animation transforms, mesh data, or a <code>band_dirty</code> flag.</div>
+</section>
+
+<section id="ownership">
+<h2>3. Ownership, transforms, and picking</h2>
+<div class="two-col">
+  <div class="flow-card">
+    <h3>Ownership is singular</h3>
+    <ul>
+      <li><b>Board:</b> rules/topology, scores, <code>pieces_remaining</code>, <code>finished</code>, <code>has_scoring_move()</code>, and <code>winners()</code>; interface only.</li>
+      <li><b>GameSession:</b> one Board plus semantic selection/candidate state and the finished-state selection/placement lock.</li>
+      <li><b>InputController:</b> raw button/drag phase, not another selection model; only explicit reset starts a new game.</li>
+      <li><b>Scene:</b> stable EntityId records and local/world transforms.</li>
+      <li><b>BoardScenePresenter:</b> Board-index mappings and band/marker/preview/feedback dirty flags.</li>
+      <li><b>RenderResources:</b> RHandle lifetimes; Device outlives all handles.</li>
+      <li><b>PegPicker/backend:</b> collider-to-peg map and stable ColliderId records respectively.</li>
+    </ul>
+  </div>
+  <div class="flow-card">
+    <h3>Transforms have one writer per phase</h3>
+    <ol>
+      <li>Board-local anchors + built-in asset metadata → initial local transforms.</li>
+      <li>Scene propagates local → world transforms.</li>
+      <li>Static prototype changes meshes/visibility, not Board anchors.</li>
+      <li>Later AnimationSystem writes animated local transforms.</li>
+      <li>Scene propagation → collider transform sync → picking → render extraction.</li>
+    </ol>
+    <p class="small">Animation is deferred. Board never owns runtime/world transforms.</p>
+  </div>
+</div>
+<h3>Approved picking split</h3>
+<div class="formula">framebuffer pixel → Camera PickRay → GameSession → PegPicker → RaycastBackend</div>
+<div class="formula">nearest relevant RaycastHit → mapped peg &nbsp;|&nbsp; nearer blocker → no peg</div>
+<ul>
+  <li><span class="tag designed">DESIGNED</span> <b>RaycastBackend</b> returns nearest nonnegative <code>t</code> with stable collider/entity IDs and layer/role filtering. Static mesh blockers and future transform updates share the contract; no simulation step is required.</li>
+  <li><span class="tag interface">INTERFACE ONLY</span> <b>PegPicker</b> is declared now. Its designed mapper returns a peg only when the nearest relevant hit maps to one; it never selects through a nearer blocker.</li>
+  <li><span class="tag designed">DESIGNED</span> <b>AnalyticRaycastBackend</b> is a lightweight sphere early/test backend. It is insufficient for final mesh blockers. The current unimplemented direct <code>AnalyticPegPicker</code> shape should be refactored into backend + mapper.</li>
+  <li><span class="tag designed">DESIGNED</span> Approved final-blocker choice: a simple CPU collision-mesh backend behind the same interface. An optional Box3D/Jolt/Bullet-style adapter stays a pluggable later path, not integrated in v1. Simplified collision meshes remain distinct from visual meshes.</li>
+</ul>
+</section>
+
+<section id="flows">
+<h2>4. Runtime flows</h2>
+<div class="flow-grid">
+<section class="flow-card" id="startup-flow">
+<h3>Startup</h3>
+<ol class="sequence">
+  <li><div><span class="route">SDL_AppInit → window + clock</span><p>Initialize video and resizable window; every partial-init failure cleans up in reverse.</p></div></li>
+  <li><div><span class="route">Application → GameSession(Board(5))</span><p>Use the default 21 tokens per player; construct rules, input, camera, and empty presentation state without GPU types in Board. Construction also computes initial terminal state.</p></div></li>
+  <li><div><span class="route">Application → Device.init(window)</span><p>One selected backend. WebGPU may report not-ready asynchronously while events continue.</p></div></li>
+  <li><div><span class="route">Offline blobs → RenderResources</span><p>Create explicit layout, unlit PNC pipeline, depth and groups; no runtime Slang/libslang.</p></div></li>
+  <li><div><span class="route">PrimitiveMeshFactory → BoardMeshBuilder</span><p>Generate shared local primitives and Board-aware fan/dynamic arrays.</p></div></li>
+  <li><div><span class="route">Board + descriptors → Presenter → Scene/backend</span><p>Spawn stable IDs/transforms, upload meshes, register pegs and relevant blockers.</p></div></li>
+  <li><div><span class="route">Positive framebuffer → Camera + title</span><p>Set projection and initial scores, remaining tokens, current turn, controls, and any construction-time finished/winners result; drawing may begin.</p></div></li>
+</ol>
+</section>
+<section class="flow-card" id="frame-flow">
+<h3>Frame and input</h3>
+<ol class="sequence">
+  <li><div><span class="route">SDL_AppEvent → normalized queue</span><p>Record quit/focus/window changes and input in arrival order; mark resize pending.</p></div></li>
+  <li><div><span class="route">SDL_AppIterate → dt + current pixel size</span><p>Clamp paused dt for future animation. Hidden/zero size means no projection, picking, or draw.</p></div></li>
+  <li><div><span class="route">InputController → Camera | GameSession</span><p>Right-drag/wheel drives camera; left click/drag uses PickRay; confirm/cancel/reset are commands.</p></div></li>
+  <li><div><span class="route">GameSession → candidate state</span><p>Only unique or confirmed commits mutate Board. Finished rejects new selection/placement but leaves camera controls available; explicit reset clears all interaction and terminal presentation.</p></div></li>
+  <li><div><span class="route">After every accepted move/reset → Presenter sync</span><p>Update meshes/entities/colliders and score/token/turn/finished/winners feedback before the next pointer command and extraction; rejected candidates do nothing.</p></div></li>
+  <li><div><span class="route">Scene + Camera → DrawContext</span><p>Extract and sort transient draw data without mutating game rules.</p></div></li>
+  <li><div><span class="route">acquire → pass/draw → submit → present</span><p>False swapchain acquisition schedules resize and skips. Browser presents on callback return.</p></div></li>
+</ol>
+</section>
+</div>
+<section class="flow-card" id="move-flow">
+<h3>Successful move: one pipeline for click-click and drag</h3>
+<div class="formula">find_lines(a,b) → retain every can_place candidate → 0 | 1 | many</div>
+<div class="scroll">
+<table>
+  <thead><tr><th scope="col">Legal candidates</th><th scope="col">Session action</th><th scope="col">Board / scene effect</th></tr></thead>
+  <tbody>
+    <tr><td><b>0</b></td><td>Reject. Escape or empty/invalid click cancels selection; no success-only clearing.</td><td>No Board, score, turn, mesh, collider, or success-feedback mutation.</td></tr>
+    <tr><td><b>1</b></td><td>Revalidate and call <code>place_band</code>.</td><td>Commit only on success.</td></tr>
+    <tr><td><b>Many</b></td><td>Store ordered candidates/cursor; preview one; cycle, Enter confirm, Escape cancel. Revalidate on confirm.</td><td>No mutation until confirmed; then use the same commit path.</td></tr>
+  </tbody>
+</table>
+</div>
+<ol class="sequence">
+  <li><div><span class="route">Board.place_band → ordered rule mutation</span><p>Append band → first-placer edges → used pegs → deterministic claims for the pre-advance player, limited by remaining tokens → score/tokens and record exhaustion → advance <code>cur</code> → last-token victory or <code>finished = !has_scoring_move()</code> → return claimed.</p></div></li>
+  <li><div><span class="route">Success → clear selection + notify Presenter</span><p>Presenter owns dirty flags; Board never receives <code>band_dirty</code>.</p></div></li>
+  <li><div><span class="route">Presenter → bands | markers | blockers | title</span><p>Rebuild placed bands and any claimed markers; update blockers and scores, remaining tokens, current turn, finished, and winners before the next draw.</p></div></li>
+  <li><div><span class="route">Finished → query winners(), never infer from cur</span><p>Reject later selection/placement; only explicit reset starts a new game.</p></div></li>
+</ol>
+</section>
+<section class="flow-card" id="terminal-flow">
+<h3>Official game over and acceptance anchors</h3>
+<p>The standard game gives each player 21 tokens. There are exactly two terminal conditions:</p>
+<ol>
+  <li><b>Last-token victory:</b> placing a player's last token ends the game immediately, and that player is the sole winner, even if the same band completed additional triangles that could not be claimed.</li>
+  <li><b>Scoring-move exhaustion:</b> after an accepted move, if no otherwise-legal candidate band would claim a previously unclaimed triangle, the game ends. Legal non-scoring bands do not prolong play. Every active player tied for the highest score is a shared winner.</li>
+</ol>
+<p>The no-scoring condition also applies at construction, so a degenerate board with no candidates is already finished. <code>finished</code> rejects all further <code>can_place</code>/<code>place_band</code> operations and input does not begin a band selection. Reset is an explicit new-game action, never automatic. <code>winners()</code> is empty during play and never uses current turn order to break a tie.</p>
+<p><code>has_scoring_move()</code> is pure: when not finished, it returns true exactly when an otherwise-legal candidate, ignoring the finished-state guard, would complete a previously unclaimed triangle. It evaluates candidate missing edges plus current edges without mutation or speculative placement. Deterministic Board-order multi-claim overflow stops at remaining tokens; only the earliest triangles are claimed and the others remain unclaimed because the last-token game ends immediately.</p>
+<p><b>TC-03, exactly:</b> on <code>Board(2)</code>, target <code>{(0,0),(1,0),(0,1)}</code> and place:</p>
+<ol>
+  <li>Player 0: <code>(-2,0),(-1,0),(0,0),(1,0)</code> → <code>claimed=0</code>, scores <code>[0,0]</code>, <code>cur=1</code>.</li>
+  <li>Player 1: <code>(0,-2),(0,-1),(0,0),(0,1)</code> → <code>claimed=0</code>, scores <code>[0,0]</code>, <code>cur=0</code>.</li>
+  <li>Player 0: <code>(-1,2),(0,1),(1,0),(2,-1)</code> → <code>claimed=1</code>, target <code>owner=0</code>, scores <code>[1,0]</code>, <code>cur=1</code>.</li>
+</ol>
+<p><b>TC-08:</b> run that sequence on <code>Board(2,1)</code>. The third move places player 0's last token, so <code>finished=true</code>, <code>pieces_remaining[0]=0</code>, and <code>winners()=={0}</code>; every later <code>can_place</code> is false. Separately, <code>Board(0)</code> is finished at construction and <code>winners()=={0,1}</code> for the default two players. A near-exhaustion fixture also verifies that legal non-scoring candidates cannot prevent the terminal result and that all highest-scoring players win.</p>
+</section>
+<section class="flow-card" id="sync-flow">
+<h3>Scene/render synchronization</h3>
+<ol class="sequence">
+  <li><div><span class="route">Spawn/reset: anchors + descriptors → local transforms</span><p>Scene computes world transforms; peg/blocker registration uses stable IDs.</p></div></li>
+  <li><div><span class="route">Static prototype: Presenter → RenderResources</span><p>Upload changed mesh contents before command recording; anchors stay fixed.</p></div></li>
+  <li><div><span class="route">Scene world + Camera view_proj → DrawContext</span><p>Sort by pipeline/material without changing gameplay order or identity.</p></div></li>
+  <li><div><span class="route">UnlitRenderer → Device/Cmd</span><p>Resolve live handles, rebind required groups after pipeline bind, push object transforms, draw indexed PNC meshes.</p></div></li>
+  <li><div><span class="route">Synchronized camera/scene/colliders → pointer pick</span><p>Ray and colliders must describe the same scene revision.</p></div></li>
+  <li><div><span class="route">Later: animation local writes → world → colliders → pick → draw</span><p>No Board writes and no implicit physics simulation.</p></div></li>
+</ol>
+</section>
+<section class="flow-card" id="shutdown-flow">
+<h3>Shutdown and resize invariants</h3>
+<p><b>Resize:</b> coalesce at a frame boundary, use actual positive pixel dimensions, recreate size-dependent targets, and skip failed/hidden acquisition without touching the session.</p>
+<p><b>Shutdown:</b> stop work → release presenter/renderer resources → drain deferred destruction → swapchain/surface/device → window → SDL. Vulkan performs required native waits; WebGPU follows callback/refcount rules and adds no browser fence wait or explicit present.</p>
+</section>
+</section>
+
+<section id="reuse">
+<h2>5. Concrete prototype reuse status</h2>
+<p>Every entry is <span class="tag external">EXTERNAL PROTOTYPE</span>: source inspected, not integrated or run for this review. Literal reuse and adaptation are project-owner approved (2026-11-29); the MIT-noted Vulkan shader keeps its copyright/license notice even in modified copies, and dependency licenses are still audited before import.</p>
+<h3><code>origin/wasm-go</code></h3>
+<div class="scroll">
+<table class="reuse-table">
+  <thead><tr><th scope="col">Path</th><th scope="col">Most useful finding</th><th scope="col">Constraint before reuse</th></tr></thead>
+  <tbody>
+    <tr><td><code>game/board.go</code></td><td>Topology, placement, claims, scores, turns.</td><td>Basic topology/placement reference only. <code>FindLine</code> takes the first match and Up/Down comments are reversed relative to the current <code>r_min</code> rule. It predates remaining tokens, finished, scoring-move/winner queries, token-limited claims, and both official terminal conditions.</td></tr>
+    <tr><td><code>game/game_input.go</code></td><td>Click/drag convergence and dirty flags outside Board.</td><td>Replace first-line placement; add ambiguity confirm/cancel/reset, current gesture rules, finished-state selection lock, and winner feedback.</td></tr>
+    <tr><td><code>game/board_view.go</code><br><code>game/game_view_meshes.go</code></td><td>Sphere/hex/band/preview/triangle geometry; bands already 12v/18i.</td><td>Port into generic + Board-aware builders. Padding differs from current fan contract; triangle winding comment requires tests.</td></tr>
+    <tr><td><code>engine/camera/{orbit,ray}.go</code><br><code>engine/runtime/view.go</code></td><td>Orbit math separated from event policy; inverse-VP rays.</td><td>Use distance [4,25], right-drag, zero-to-one near <code>z=0</code> (not <code>-1</code>), and no-ray invalid-size behavior.</td></tr>
+    <tr><td><code>engine/scene/scene.go</code><br><code>engine/render/server.go</code></td><td>Node IDs, local/world propagation, render-owned handles, frame preparation.</td><td>C++ rewrite; prototype couples Scene to renderer and includes deferred PBR/shadow/glTF/instancing features.</td></tr>
+    <tr><td><code>game/ui_overlay.go</code><br><code>engine/ui/</code> + <code>engine/draw2d/</code></td><td>Retained measure/place/paint, focus, hit testing, clipping, model reconciliation.</td><td>Ideas only for a later HUD. Depends on Go/Sokol/font/native-browser text stacks; SDL title is enough now.</td></tr>
+    <tr><td><code>backend/src/api_impl.cpp</code><br><code>engine/render/command_buffer.go</code></td><td>Versioned command stream, pipeline bind reset, resource mapping.</td><td>Sokol/CGO/WASM ABI is not current SDL/Vulkan/WebGPU RHI; do not import its binary protocol or unchecked parsers.</td></tr>
+  </tbody>
+</table>
+</div>
+<h3><code>/home/ngle/workspace/vulkan-playground</code></h3>
+<div class="scroll">
+<table class="reuse-table">
+  <thead><tr><th scope="col">Path</th><th scope="col">Adapt/reference</th><th scope="col">Prototype caveat</th></tr></thead>
+  <tbody>
+    <tr><td><code>src/main.cpp</code><br><code>src/vk_context.*</code></td><td>SDL callbacks, Vulkan surface/extensions, volk/VMA/device, cleanup.</td><td>Window ownership differs; assertions/exit and simple selection are not the RHI error model.</td></tr>
+    <tr><td><code>src/vk_swapchain.*</code><br><code>src/vk_renderer.*</code><br><code>src/vk_sync.*</code></td><td>Acquire/resize, fences/semaphores, dynamic rendering, barriers, submit/present.</td><td>Add zero-size handling and RHI acquire/skip semantics. Audit depth image/view destruction order, hard-coded formats, and stalls.</td></tr>
+    <tr><td><code>src/vk_mesh.*</code><br><code>src/vk_shader_data.*</code></td><td>VMA buffer ownership and per-frame ring idea.</td><td>RHI hides staging and uses u16 here; BDA uniforms are deferred. Mapped memory is not proof of correct staging.</td></tr>
+    <tr><td><code>src/vk_shader.cpp</code><br><code>src/vk_pipeline.cpp</code><br><code>assets/shader.slang</code></td><td>SPIR-V module and dynamic-rendering pipeline mapping.</td><td>Runtime Slang/libslang and bindless/BDA features conflict with first RHI scope. The shader has a Sascha Willems copyright/MIT SPDX notice; retain and follow it if reused.</td></tr>
+    <tr><td><code>src/vk_textures.*</code><br><code>src/gltf.*</code></td><td>Later mip upload and CPU glTF parsing references.</td><td>Deferred dependencies. Loader flattens primitives, ignores node transforms/materials, flips Y, and has no collision meshes.</td></tr>
+  </tbody>
+</table>
+</div>
+<h3><code>/home/ngle/workspace/learn_webgpu_sdl3</code></h3>
+<div class="scroll">
+<table class="reuse-table">
+  <thead><tr><th scope="col">Path</th><th scope="col">Adapt/reference</th><th scope="col">Prototype caveat</th></tr></thead>
+  <tbody>
+    <tr><td><code>main.cpp</code></td><td>Async adapter/device readiness, canvas surface configure, current view, clear/submit, browser present-on-return, releases.</td><td>Fixed-size clear sample only: no resize, shaders, pipelines, mesh buffers, or upload code. Verify Dawn API version; canvas setup is browser-specific.</td></tr>
+    <tr><td><code>CMakeLists.txt</code> + <code>shell.html</code></td><td>Future Emscripten/emdawnwebgpu and SDL shell wiring.</td><td>Browser-only C++17 sample, not current native C++20/RHI proof.</td></tr>
+    <tr><td><code>sdl3_strip.*</code> + <code>size_check.sh</code></td><td>Deferred package-size research.</td><td>Do not apply patch or inherit maintenance burden for first slice.</td></tr>
+  </tbody>
+</table>
+</div>
+</section>
+
+<section id="slice">
+<h2>6. Minimal first runnable slice and deferrals</h2>
+<div class="two-col">
+  <div class="flow-card">
+    <h3>Include</h3>
+    <ul>
+      <li>Pure Board/candidate tests for N=2/N=5, including exact TC-03, replay with tokens/terminal state, TC-08, <code>Board(0)</code>, multi-claim overflow, and near-exhaustion coverage.</li>
+      <li>One SDL executable, one unlit backend, offline shaders, safe resize/minimize and cleanup.</li>
+      <li>N=5 fan, 91 simple peg discs/sprites, band quads, claimed markers; no real assets.</li>
+      <li>Static Scene transforms, orbit/zoom, analytic sphere picking with its no-final-occlusion limitation.</li>
+      <li>Click/drag candidate pipeline, unique commit, ambiguous confirm/cancel, right-drag camera, and finished-state selection/placement lock.</li>
+      <li>Success-only presenter sync; SDL title/console shows scores, remaining tokens, turn, finished, sole/shared winners, and candidate instructions. Explicit <code>R</code> reset is deterministic.</li>
+      <li>Hot-seat play with official 21-token terminal rules and minimal winner/shared-winner text; no rich winner UI or automatic reset.</li>
+    </ul>
+  </div>
+  <div class="flow-card">
+    <h3><span class="tag deferred">DEFERRED</span></h3>
+    <ul>
+      <li>Second backend and native/browser parity.</li>
+      <li>PBR, textures/mips, shadows, post, frame graph, bindless.</li>
+      <li>glTF/real asset system and simplified collision-mesh production.</li>
+      <li>Final static mesh blockers and optional physics-library raycast adapter.</li>
+      <li>Runtime animation and animation-driven collider updates.</li>
+      <li>Retained UI/text, rich winner/tie screens, network, audio, physics simulation.</li>
+    </ul>
+  </div>
+</div>
+<div class="summary"><b>First RHI contract:</b> one unlit Slang shader pair, explicit layout, PNC 40-byte vertices, u16 indices, one color/depth pass, hidden uploads, generation-checked handles, deferred destruction, and <code>acquire_swapchain == false → resize → skip frame</code>.</div>
+</section>
+
+<section id="tests">
+<h2>7. Tests and debug gates</h2>
+<div class="scroll">
+<table>
+  <thead><tr><th scope="col">Area</th><th scope="col">Gate</th></tr></thead>
+  <tbody>
+    <tr><td>Board/session</td><td>TC-01/02, all candidates, exact TC-03 claims 0,0,1 / owner 0 / scores [1,0] / cur 1; TC-04 replay includes edges/scores/cur/pieces_remaining/finished; pure scoring-move query; click/drag parity, 0/1/many, finished selection lock and explicit reset.</td></tr>
+    <tr><td>Game over</td><td>Default 21 tokens and positive constructor argument; TC-08 on Board(2,1) gives sole winner {0}, zero remaining, finished and later can_place=false; Board(0) gives shared winners {0,1}; deterministic overflow; near-exhaustion non-scoring candidates cannot prolong play and all highest scorers win; winners empty during play.</td></tr>
+    <tr><td>Picking/camera</td><td>TC-07 per backend, non-normalized ray, overlap/tie, nearer blocker means no peg, known zero-to-one rays, clamps, zero-size no-ray.</td></tr>
+    <tr><td>Meshes/sync</td><td>TC-05 geometry/AABB/winding, marker orientation, accepted move syncs bands/score/tokens/turn and terminal feedback once, no speculative sync, explicit-reset baseline, stable IDs.</td></tr>
+    <tr><td>RHI/debug</td><td>Offline layouts, clear → board → move, resize/out-of-date/suboptimal/hidden, validation, deferred destruction, async browser readiness and clean shutdown.</td></tr>
+  </tbody>
+</table>
+</div>
+<p>No repository tests exist now. Existing ASCII helpers remain pure-logic diagnostics; SDL title/console is sufficient first-slice feedback.</p>
+</section>
+
+<footer>
+<p><a href="game-architecture.md">Return to the canonical Markdown: docs/game-architecture.md</a></p>
+<p class="small">Standalone HTML: native CSS and inline SVG only. No scripts, remote fonts, images, stylesheets, CDNs, or network requirement.</p>
+</footer>
+</main>
+</body>
+</html>

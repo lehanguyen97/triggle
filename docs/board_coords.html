@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coordinates for the Triggle board</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --ink: #e6edf5;
+    --muted: #aab7c6;
+    --line: #3a4654;
+    --paper: #10151b;
+    --soft: #1b232c;
+    --q: #ff8077;
+    --r: #68c6ff;
+    --s: #c5a3ff;
+    --accent: #5dd6ae;
+    --triangle-down: #275c75;
+    --triangle-up: #80621e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background: var(--paper);
+    font: 18px/1.65 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 28px 64px; }
+  h1 { font-size: 2.35rem; line-height: 1.2; margin: 0 0 12px; }
+  h2 { font-size: 1.65rem; line-height: 1.3; margin: 48px 0 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.2rem; line-height: 1.35; margin: 28px 0 10px; }
+  p, li { max-width: 78ch; }
+  a { color: #76caff; }
+  var { font-family: "STIX Two Math", "Cambria Math", Georgia, serif; font-size: 1.08em; }
+  .lead { color: var(--muted); font-size: 1.08rem; }
+  .summary, .note {
+    padding: 16px 20px;
+    margin: 20px 0;
+    border-left: 5px solid var(--accent);
+    background: #14352b;
+  }
+  .note { border-left-color: #e0aa4e; background: #352b17; }
+  .toc { columns: 2; column-gap: 36px; padding-left: 24px; }
+  .formula {
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 18px 0;
+    padding: 12px 18px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--soft);
+    text-align: center;
+    font-family: "STIX Two Math", "Cambria Math", Georgia, serif;
+    font-size: 1.13rem;
+    line-height: 1.8;
+  }
+  .formula .small, .formula.small { font-size: 0.92em; }
+  figure { margin: 24px 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: #151b22; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { margin-top: 10px; color: var(--muted); font-size: 0.92rem; }
+  table { border-collapse: collapse; margin: 18px 0; max-width: 100%; }
+  th, td { border: 1px solid var(--line); padding: 8px 13px; text-align: center; }
+  th { background: var(--soft); }
+  td.left, th.left { text-align: left; }
+  .scroll { overflow-x: auto; }
+  details { margin: 18px 0; padding: 12px 18px; border: 1px solid var(--line); border-radius: 8px; }
+  summary { cursor: pointer; font-weight: 650; }
+  .q { fill: var(--q); }
+  .r { fill: var(--r); }
+  .s { fill: var(--s); }
+  .grid-edge { stroke: #465462; stroke-width: 1.5; }
+  .board-edge { fill: none; stroke: #92a0ae; stroke-width: 2; }
+  .peg { fill: #1c252e; stroke: #d5dee8; stroke-width: 2; }
+  .peg-small { fill: #1c252e; stroke: #d5dee8; stroke-width: 1.7; }
+  .coord { fill: #d5dee8; font: 14px system-ui, sans-serif; text-anchor: middle; }
+  .small-label { fill: #b0bcca; font: 13px system-ui, sans-serif; text-anchor: middle; }
+  .on-color { fill: #f4f7fb; }
+  .label { fill: #d5dee8; font: 16px system-ui, sans-serif; text-anchor: middle; }
+  .label-left { fill: #d5dee8; font: 16px system-ui, sans-serif; }
+  .axis { fill: none; stroke-width: 3; marker-end: url(#arrow); }
+  .band { fill: none; stroke: #32b489; stroke-width: 12; stroke-linecap: round; opacity: 0.48; }
+  .selected { fill: #32b489; stroke: #a0e8cd; stroke-width: 2; }
+  .down { fill: var(--triangle-down); fill-opacity: 0.72; stroke: #72c5ed; stroke-width: 2; }
+  .up { fill: var(--triangle-up); fill-opacity: 0.78; stroke: #ffd572; stroke-width: 2; }
+  .dimension { fill: none; stroke: #b8c4d0; stroke-width: 1.6; marker-start: url(#dim-arrow); marker-end: url(#dim-arrow); }
+  .guide { fill: none; stroke: #7e8c9a; stroke-width: 1.4; stroke-dasharray: 5 4; }
+  .target { fill: #ff74a8; stroke: #ffc0d7; stroke-width: 2; }
+  .quick { font-size: 0.95rem; }
+  @media (max-width: 620px) {
+    body { font-size: 16px; }
+    main { padding: 22px 14px 42px; }
+    h1 { font-size: 1.9rem; }
+    h2 { margin-top: 36px; }
+    .toc { columns: 1; }
+    figure { padding: 6px; }
+    th, td { padding: 6px 8px; }
+  }
+  @media print {
+    body { font-size: 12pt; }
+    main { max-width: none; padding: 0; }
+    figure, details, .summary, .note { break-inside: avoid; }
+    h2 { break-after: avoid; }
+    a { color: inherit; text-decoration: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+<h1>Coordinates for the Triggle board</h1>
+<p class="lead">A visual guide to naming pegs, finding their neighbors, constructing bands and triangles, and converting between coordinates and drawing positions. Examples use the 19-peg board, called <var>N</var> = 2.</p>
+
+<div class="summary">
+  <b>Recommended model:</b> name each peg with two integers, <var>q</var> and <var>r</var>. When a symmetrical rule needs a third number, calculate <var>s</var> = −<var>q</var> − <var>r</var>. These are <b>axial coordinates</b>, with <var>s</var> as the helper from cube coordinates.
+  <br>Keep this model for both game queries and drawing. The spacing number 0.7 changes only the size of the picture; it is not a reason to change coordinates.
+</div>
+
+<nav aria-label="Contents">
+  <ol class="toc">
+    <li><a href="#neighbors">Start with seven pegs</a></li>
+    <li><a href="#board">Describe the larger board</a></li>
+    <li><a href="#distance">Distance and unit edges</a></li>
+    <li><a href="#bands">Four-peg bands</a></li>
+    <li><a href="#triangles">Unit triangles</a></li>
+    <li><a href="#positions">From peg to position</a></li>
+    <li><a href="#nearest">From position to nearest peg</a></li>
+    <li><a href="#choice">Why these coordinates fit</a></li>
+  </ol>
+</nav>
+
+<section id="neighbors">
+<h2>1. Start with seven pegs</h2>
+<p>The board is a set of <b>points</b>, not a set of hexagonal tiles. Neighboring points form small equilateral triangles. Call the fixed distance between neighboring pegs <var>d</var>.</p>
+
+<figure>
+<svg viewBox="0 0 520 320" role="img" aria-labelledby="seven-title seven-desc">
+  <title id="seven-title">The center peg and its six neighbors</title>
+  <desc id="seven-desc">Seven pegs named with q,r coordinates. Moving q plus one goes east. Moving r plus one goes southeast. Every connected pair is distance d apart.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L8,4 L0,8 z" fill="#b8c4d0"></path></marker>
+  </defs>
+  <polygon class="board-edge" points="330,160 285,237.94 195,237.94 150,160 195,82.06 285,82.06"></polygon>
+  <path class="grid-edge" d="M240,160 L330,160 M240,160 L285,237.94 M240,160 L195,237.94 M240,160 L150,160 M240,160 L195,82.06 M240,160 L285,82.06"></path>
+  <path d="M240,160 L314,160" stroke="#ff8077" stroke-width="3" marker-end="url(#arrow)"></path>
+  <path d="M240,160 L278,225.6" stroke="#68c6ff" stroke-width="3" marker-end="url(#arrow)"></path>
+  <circle class="peg" cx="240" cy="160" r="21"></circle><text class="coord" x="240" y="165">0,0</text>
+  <circle class="peg" cx="330" cy="160" r="21"></circle><text class="coord" x="330" y="165">1,0</text>
+  <circle class="peg" cx="285" cy="237.94" r="21"></circle><text class="coord" x="285" y="242.94">0,1</text>
+  <circle class="peg" cx="195" cy="237.94" r="21"></circle><text class="coord" x="195" y="242.94">−1,1</text>
+  <circle class="peg" cx="150" cy="160" r="21"></circle><text class="coord" x="150" y="165">−1,0</text>
+  <circle class="peg" cx="195" cy="82.06" r="21"></circle><text class="coord" x="195" y="87.06">0,−1</text>
+  <circle class="peg" cx="285" cy="82.06" r="21"></circle><text class="coord" x="285" y="87.06">1,−1</text>
+  <text class="label q" x="333" y="136">+q: east</text>
+  <text class="label r" x="337" y="225">+r: southeast</text>
+  <text class="small-label" x="287" y="181">d</text>
+  <text class="small-label" x="240" y="285">N = 1: one center, six neighbors, seven pegs</text>
+</svg>
+<figcaption>The label “<var>q,r</var>” names a peg. Positive <var>q</var> steps point east; positive <var>r</var> steps point southeast. The two step directions are 60° apart.</figcaption>
+</figure>
+
+<p>Coordinate addition means “follow one step, then another”:</p>
+<div class="formula">(<var>q</var>, <var>r</var>) + (<var>a</var>, <var>b</var>) = (<var>q</var> + <var>a</var>, <var>r</var> + <var>b</var>)</div>
+<p>For example, starting at (0,0), the step (1,−1) arrives at (1,−1), the northeast neighbor. The six possible steps are:</p>
+<div class="scroll">
+<table>
+  <tr><th>Direction</th><th>Step to add</th><th>What stays fixed?</th></tr>
+  <tr><td>east</td><td>(+1, 0)</td><td rowspan="2"><var>r</var></td></tr>
+  <tr><td>west</td><td>(−1, 0)</td></tr>
+  <tr><td>southeast</td><td>(0, +1)</td><td rowspan="2"><var>q</var></td></tr>
+  <tr><td>northwest</td><td>(0, −1)</td></tr>
+  <tr><td>northeast</td><td>(+1, −1)</td><td rowspan="2"><var>q</var> + <var>r</var></td></tr>
+  <tr><td>southwest</td><td>(−1, +1)</td></tr>
+</table>
+</div>
+<p>These are six directed steps along only <b>three undirected axes</b>, because east and west are opposite directions on the same axis.</p>
+
+<h3>The useful third number</h3>
+<p>For any peg, define</p>
+<div class="formula"><var>s</var> = −<var>q</var> − <var>r</var> &nbsp;&nbsp; so &nbsp;&nbsp; <var>q</var> + <var>r</var> + <var>s</var> = 0.</div>
+<p>Two numbers already locate the peg, so <var>s</var> adds no new location. Its value is symmetry: the three grid axes are “constant <var>q</var>”, “constant <var>r</var>”, and “constant <var>s</var>”. Since <var>s</var> = −(<var>q</var> + <var>r</var>), constant <var>s</var> means the same thing as constant <var>q</var> + <var>r</var>.</p>
+</section>
+
+<section id="board">
+<h2>2. Describe the larger board</h2>
+<p><var>N</var> is the board radius measured in neighbor steps. The center is at distance 0, and every outer side has <var>N</var> + 1 pegs. Thus <var>N</var> = 1 has two pegs per outer side, while <var>N</var> = 2 has three.</p>
+
+<figure>
+<svg viewBox="0 0 700 490" role="img" aria-labelledby="board-title board-desc">
+  <title id="board-title">All 19 pegs on the N equals 2 board</title>
+  <desc id="board-desc">A hexagonal arrangement of 19 pegs, each labeled q,r. Three highlighted lines show r equals zero horizontally, q equals two down-right, and s equals minus one up-right.</desc>
+  <polygon class="board-edge" points="494,240 396,70 202,70 104,240 202,410 396,410"></polygon>
+  <path class="grid-edge" d="
+    M202,70 L396,70 M153,155 L445,155 M104,240 L494,240 M153,325 L445,325 M202,410 L396,410
+    M104,240 L202,410 M153,155 L299,410 M202,70 L396,410 M299,70 L445,325 M396,70 L494,240
+    M202,70 L104,240 M299,70 L153,325 M396,70 L202,410 M445,155 L299,410 M494,240 L396,410"></path>
+  <path class="band" d="M104,240 L494,240"></path>
+  <path d="M396,70 L494,240" stroke="#ff8077" stroke-width="10" stroke-linecap="round" opacity="0.38"></path>
+  <path d="M299,410 L445,155" stroke="#c5a3ff" stroke-width="10" stroke-linecap="round" opacity="0.38"></path>
+  <text class="label" x="250" y="222">r = 0 (q varies)</text>
+  <!-- q = -2 -->
+  <circle class="peg-small" cx="104" cy="240" r="7"></circle><text class="coord" x="104" y="264">−2,0</text>
+  <circle class="peg-small" cx="153" cy="325" r="7"></circle><text class="coord" x="153" y="349">−2,1</text>
+  <circle class="peg-small" cx="202" cy="410" r="7"></circle><text class="coord" x="202" y="434">−2,2</text>
+  <!-- q = -1 -->
+  <circle class="peg-small" cx="153" cy="155" r="7"></circle><text class="coord" x="153" y="179">−1,−1</text>
+  <circle class="peg-small" cx="202" cy="240" r="7"></circle><text class="coord" x="202" y="264">−1,0</text>
+  <circle class="peg-small" cx="251" cy="325" r="7"></circle><text class="coord" x="251" y="349">−1,1</text>
+  <circle class="peg-small" cx="300" cy="410" r="7"></circle><text class="coord" x="300" y="434">−1,2</text>
+  <!-- q = 0 -->
+  <circle class="peg-small" cx="202" cy="70" r="7"></circle><text class="coord" x="202" y="94">0,−2</text>
+  <circle class="peg-small" cx="251" cy="155" r="7"></circle><text class="coord" x="251" y="179">0,−1</text>
+  <circle class="selected" cx="299" cy="240" r="8"></circle><text class="coord" x="299" y="264">0,0</text>
+  <circle class="peg-small" cx="348" cy="325" r="7"></circle><text class="coord" x="348" y="349">0,1</text>
+  <circle class="peg-small" cx="397" cy="410" r="7"></circle><text class="coord" x="397" y="434">0,2</text>
+  <!-- q = 1 -->
+  <circle class="peg-small" cx="300" cy="70" r="7"></circle><text class="coord" x="300" y="94">1,−2</text>
+  <circle class="peg-small" cx="349" cy="155" r="7"></circle><text class="coord" x="349" y="179">1,−1</text>
+  <circle class="selected" cx="397" cy="240" r="8"></circle><text class="coord" x="397" y="264">1,0</text>
+  <circle class="peg-small" cx="446" cy="325" r="7"></circle><text class="coord" x="446" y="349">1,1</text>
+  <!-- q = 2 -->
+  <circle class="peg-small" cx="396" cy="70" r="7"></circle><text class="coord" x="396" y="94">2,−2</text>
+  <circle class="peg-small" cx="445" cy="155" r="7"></circle><text class="coord" x="445" y="179">2,−1</text>
+  <circle class="peg-small" cx="494" cy="240" r="7"></circle><text class="coord" x="494" y="264">2,0</text>
+  <path d="M515,207 L475,207" stroke="#ff8077" stroke-width="2.5"></path>
+  <text class="label q" x="560" y="185">q = 2</text>
+  <text class="small-label" x="560" y="207">r varies</text>
+  <path d="M515,320 L365,295" stroke="#c5a3ff" stroke-width="2.5"></path>
+  <text class="label s" x="560" y="310">s = −1</text>
+  <text class="small-label" x="560" y="332">q + r = 1</text>
+  <text class="small-label" x="300" y="470">N = 2: rows contain 3, 4, 5, 4, 3 pegs; 19 altogether</text>
+</svg>
+<figcaption>Each highlighted line holds one coordinate fixed: <var>r</var> = 0 horizontally, <var>q</var> = 2 down-right, and <var>s</var> = −1 up-right. Start at any peg on a line and follow the step that leaves that coordinate unchanged: (+1,0), (0,+1), or (+1,−1), respectively. The two green pegs are reused later to show why a peg pair need not identify one band.</figcaption>
+</figure>
+
+<h3>A peg belongs exactly when all three coordinates are small enough</h3>
+<p>Here |<var>q</var>| means the absolute value of <var>q</var>: its distance from zero, ignoring sign. The expression max(|<var>q</var>|, |<var>r</var>|, |<var>s</var>|) takes the largest of those three distances.</p>
+<div class="formula">
+  <var>s</var> = −<var>q</var> − <var>r</var><br>
+  (<var>q</var>, <var>r</var>) is on the board &nbsp;⇔&nbsp; max(|<var>q</var>|, |<var>r</var>|, |<var>s</var>|) ≤ <var>N</var>
+</div>
+<p>The ⇔ symbol means “exactly when”. For integer coordinates, this is also the distance from the center to the peg.</p>
+<p><b>Why is the third test necessary?</b> With <var>N</var> = 2, the point (2,1) has both visible coordinates between −2 and 2. But <var>s</var> = −2 − 1 = −3, so its center distance is 3: it is outside. In contrast, (2,−2) has <var>s</var> = 0 and is a valid corner.</p>
+<p>At corner (2,−2), only three candidate neighbors remain on the board: (1,−2), (2,−1), and (1,−1). The other three steps cross the boundary. There are no parity-dependent special cases.</p>
+
+<h3>Where does each row start and stop?</h3>
+<p>Hold <var>r</var> fixed. The three boundary tests give a simple range for <var>q</var>:</p>
+<div class="formula">
+  −<var>N</var> ≤ <var>r</var> ≤ <var>N</var><br>
+  max(−<var>N</var>, −<var>N</var> − <var>r</var>) ≤ <var>q</var> ≤ min(<var>N</var>, <var>N</var> − <var>r</var>)
+</div>
+<p>For <var>N</var> = 2 and <var>r</var> = −2, this becomes max(−2,0) ≤ <var>q</var> ≤ min(2,4), or 0 ≤ <var>q</var> ≤ 2. Repeating for all five rows gives:</p>
+<div class="scroll">
+<table>
+  <tr><th><var>r</var></th><th>−2</th><th>−1</th><th>0</th><th>1</th><th>2</th></tr>
+  <tr><td class="left">valid <var>q</var></td><td>0 to 2</td><td>−1 to 2</td><td>−2 to 2</td><td>−2 to 1</td><td>−2 to 0</td></tr>
+  <tr><td class="left">number of pegs</td><td>3</td><td>4</td><td>5</td><td>4</td><td>3</td></tr>
+</table>
+</div>
+<p>In general, the number of pegs is 1 + 3<var>N</var>(<var>N</var> + 1), giving 7 for <var>N</var> = 1, 19 for <var>N</var> = 2, and 91 for <var>N</var> = 5.</p>
+</section>
+
+<section id="distance">
+<h2>3. Distance and unit edges</h2>
+<p>Subtract two pegs coordinate by coordinate:</p>
+<div class="formula">Δ<var>q</var> = <var>q</var><sub>2</sub> − <var>q</var><sub>1</sub>, &nbsp; Δ<var>r</var> = <var>r</var><sub>2</sub> − <var>r</var><sub>1</sub>, &nbsp; Δ<var>s</var> = −Δ<var>q</var> − Δ<var>r</var>.</div>
+<p>The number of neighbor steps between them is:</p>
+<div class="formula">distance = max(|Δ<var>q</var>|, |Δ<var>r</var>|, |Δ<var>s</var>|)</div>
+<p>For (0,0) to (1,1), the differences are Δ<var>q</var> = 1, Δ<var>r</var> = 1, Δ<var>s</var> = −2, so the distance is 2. One shortest route is (0,0) → (1,0) → (1,1). Moving directly in the drawing looks tempting, but game steps must follow the grid.</p>
+
+<p>A <b>unit edge</b> joins two pegs whose grid distance is exactly 1. Equivalently, subtracting its endpoints gives one of the six neighbor steps.</p>
+<div class="summary"><b>Query answered directly:</b> two coordinates form a unit edge exactly when max(|Δ<var>q</var>|, |Δ<var>r</var>|, |Δ<var>s</var>|) = 1 and both pegs are on the board.</div>
+</section>
+
+<section id="bands">
+<h2>4. Four-peg bands</h2>
+<p>A band visits four consecutive pegs on one grid axis. Start at peg <var>P</var>, choose a step <var>δ</var>, and take <b>three steps</b>:</p>
+<div class="formula">
+  <var>B</var>(<var>P</var>, <var>δ</var>) = { <var>P</var>, &nbsp; <var>P</var> + <var>δ</var>, &nbsp; <var>P</var> + 2<var>δ</var>, &nbsp; <var>P</var> + 3<var>δ</var> }<br>
+  <span class="small">All four pegs must belong to the board.</span>
+</div>
+<p>Use only the three representative axis steps below. Their opposites would describe the same bands backward.</p>
+<div class="scroll">
+<table>
+  <tr><th>Axis</th><th>Step <var>δ</var></th><th>Fixed quantity</th><th>Example</th></tr>
+  <tr><td>horizontal</td><td>(1,0)</td><td><var>r</var></td><td>(−2,0) to (1,0)</td></tr>
+  <tr><td>down-right</td><td>(0,1)</td><td><var>q</var></td><td>(0,−2) to (0,1)</td></tr>
+  <tr><td>up-right</td><td>(1,−1)</td><td><var>s</var>, or <var>q</var> + <var>r</var></td><td>(−2,2) to (1,−1)</td></tr>
+</table>
+</div>
+
+<figure>
+<svg viewBox="0 0 720 240" role="img" aria-labelledby="bands-title bands-desc">
+  <title id="bands-title">The three band directions</title>
+  <desc id="bands-desc">Each direction contains a highlighted band of four pegs made from three equal steps.</desc>
+  <g transform="translate(10,0)">
+    <text class="label" x="105" y="28">r fixed</text>
+    <path class="band" d="M25,90 L205,90"></path>
+    <circle class="peg" cx="25" cy="90" r="8"></circle><circle class="peg" cx="85" cy="90" r="8"></circle><circle class="peg" cx="145" cy="90" r="8"></circle><circle class="peg" cx="205" cy="90" r="8"></circle>
+    <text class="small-label" x="115" y="130">step (+1,0)</text><text class="small-label" x="115" y="153">3 steps, 4 pegs</text>
+  </g>
+  <g transform="translate(235,0)">
+    <text class="label" x="105" y="28">q fixed</text>
+    <path class="band" d="M55,45 L145,200"></path>
+    <circle class="peg" cx="55" cy="45" r="8"></circle><circle class="peg" cx="85" cy="97" r="8"></circle><circle class="peg" cx="115" cy="148" r="8"></circle><circle class="peg" cx="145" cy="200" r="8"></circle>
+    <text class="small-label" x="105" y="222">step (0,+1)</text>
+  </g>
+  <g transform="translate(475,0)">
+    <text class="label" x="105" y="28">s fixed</text>
+    <path class="band" d="M55,200 L145,45"></path>
+    <circle class="peg" cx="55" cy="200" r="8"></circle><circle class="peg" cx="85" cy="148" r="8"></circle><circle class="peg" cx="115" cy="97" r="8"></circle><circle class="peg" cx="145" cy="45" r="8"></circle>
+    <text class="small-label" x="105" y="222">step (+1,−1)</text>
+  </g>
+</svg>
+<figcaption>A four-peg band has three unit edges, so its geometric length is 3<var>d</var>, not 4<var>d</var>.</figcaption>
+</figure>
+
+<h3>Two selected pegs may allow more than one band</h3>
+<p>On the middle row of the <var>N</var> = 2 board, both of these bands contain (0,0) and (1,0):</p>
+<div class="formula small">
+  <var>A</var> = {(−2,0), (−1,0), (0,0), (1,0)}<br>
+  <var>B</var> = {(−1,0), (0,0), (1,0), (2,0)}
+</div>
+
+<figure>
+<svg viewBox="0 0 700 270" role="img" aria-labelledby="ambiguous-title ambiguous-desc">
+  <title id="ambiguous-title">Two bands containing the same selected pair</title>
+  <desc id="ambiguous-desc">Two rows show different sets of four pegs. Both include the two green pegs zero comma zero and one comma zero.</desc>
+  <text class="label-left" x="15" y="34">Band A</text>
+  <path class="band" d="M135,45 L485,45"></path>
+  <circle class="peg" cx="135" cy="45" r="8"></circle><circle class="peg" cx="250" cy="45" r="8"></circle><circle class="selected" cx="365" cy="45" r="9"></circle><circle class="selected" cx="480" cy="45" r="9"></circle><circle class="peg" cx="595" cy="45" r="8"></circle>
+  <text class="small-label" x="135" y="74">−2,0</text><text class="small-label" x="250" y="74">−1,0</text><text class="small-label" x="365" y="74">0,0</text><text class="small-label" x="480" y="74">1,0</text><text class="small-label" x="595" y="74">2,0</text>
+  <text class="label-left" x="15" y="164">Band B</text>
+  <path class="band" d="M250,175 L600,175"></path>
+  <circle class="peg" cx="135" cy="175" r="8"></circle><circle class="peg" cx="250" cy="175" r="8"></circle><circle class="selected" cx="365" cy="175" r="9"></circle><circle class="selected" cx="480" cy="175" r="9"></circle><circle class="peg" cx="595" cy="175" r="8"></circle>
+  <text class="small-label" x="135" y="204">−2,0</text><text class="small-label" x="250" y="204">−1,0</text><text class="small-label" x="365" y="204">0,0</text><text class="small-label" x="480" y="204">1,0</text><text class="small-label" x="595" y="204">2,0</text>
+  <text class="small-label" x="365" y="245">Green = the same selected pair in both bands</text>
+</svg>
+<figcaption>The coordinates make every candidate easy to enumerate, but they do not choose one for the player. A two-peg input needs a further rule whenever more than one valid band contains the pair.</figcaption>
+</figure>
+<p>This is not a defect of axial coordinates; offset coordinates have the same geometric ambiguity. To enumerate candidates, first check that the selected pegs lie on one grid axis and are no more than three unit steps apart; otherwise no four-peg band contains both. Walk backward and forward along that axis and keep every valid block of four consecutive pegs containing both. If they are exactly three steps apart on that axis, they are the band endpoints, so the band is unique.</p>
+</section>
+
+<section id="triangles">
+<h2>5. Unit triangles</h2>
+<p>A unit triangle has three pegs that are pairwise neighbors. There are <b>two visual orientations</b>, down and up. Every triangle has <b>three sides</b>, one in each of the three grid-axis directions.</p>
+<div class="formula">
+  <var>T</var><sub>down</sub>(<var>q</var>,<var>r</var>) = {(<var>q</var>,<var>r</var>), (<var>q</var>+1,<var>r</var>), (<var>q</var>,<var>r</var>+1)}<br>
+  <var>T</var><sub>up</sub>(<var>q</var>,<var>r</var>) = {(<var>q</var>+1,<var>r</var>), (<var>q</var>,<var>r</var>+1), (<var>q</var>+1,<var>r</var>+1)}
+</div>
+<p>Here (<var>q</var>,<var>r</var>) is an integer <b>anchor</b> for the construction. It is a vertex of <var>T</var><sub>down</sub>, but not of <var>T</var><sub>up</sub>. Test exactly the three listed vertices for board membership; do not separately require the anchor to be on the board. This matters at the boundary: on the <var>N</var> = 1 board, <var>T</var><sub>up</sub>(−1,−1) is {(0,−1), (−1,0), (0,0)}, all valid pegs, even though its anchor (−1,−1) is outside.</p>
+<p>For example, <var>T</var><sub>down</sub>(0,0) is {(0,0), (1,0), (0,1)}. Its horizontal side joins the first two pegs; the other two sides run down-right and up-right.</p>
+
+<figure>
+<svg viewBox="0 0 680 300" role="img" aria-labelledby="triangles-title triangles-desc">
+  <title id="triangles-title">The two unit-triangle constructions</title>
+  <desc id="triangles-desc">The down triangle uses pegs zero comma zero, one comma zero, and zero comma one. The up triangle uses one comma zero, zero comma one, and one comma one. They share an up-right side.</desc>
+  <path class="grid-edge" d="M120,70 L450,70 M175,165.26 L505,165.26 M120,70 L175,165.26 M230,70 L285,165.26 M340,70 L395,165.26 M450,70 L505,165.26 M175,165.26 L230,70 M285,165.26 L340,70 M395,165.26 L450,70"></path>
+  <polygon class="down" points="230,70 340,70 285,165.26"></polygon>
+  <polygon class="up" points="340,70 285,165.26 395,165.26"></polygon>
+  <circle class="peg" cx="230" cy="70" r="8"></circle><text class="coord" x="230" y="48">0,0</text>
+  <circle class="peg" cx="340" cy="70" r="8"></circle><text class="coord" x="340" y="48">1,0</text>
+  <circle class="peg" cx="285" cy="165.26" r="8"></circle><text class="coord" x="265" y="194">0,1</text>
+  <circle class="peg" cx="395" cy="165.26" r="8"></circle><text class="coord" x="415" y="194">1,1</text>
+  <text class="small-label on-color" x="278" y="122">down</text><text class="small-label on-color" x="355" y="139">up</text>
+  <text class="small-label" x="555" y="120">3 side directions</text><text class="small-label" x="555" y="144">2 orientations</text>
+  <text class="small-label" x="340" y="245">One side is horizontal, one down-right, and one up-right.</text>
+</svg>
+<figcaption>Triangles can be constructed from anchors, or found from an edge by testing the possible third peg on either side. Both descriptions produce the same unit triangles.</figcaption>
+</figure>
+
+<h3>Testing whether a stored triangle is up or down</h3>
+<p>The three stored vertices may be in any order. For a valid unit triangle, find the smallest vertex <var>r</var> and count how many vertices have that value:</p>
+<div class="formula">
+  <var>r</var><sub>min</sub> = min(<var>r</var><sub>0</sub>, <var>r</var><sub>1</sub>, <var>r</var><sub>2</sub>)<br>
+  <var>n</var><sub>top</sub> = number of vertices with <var>r</var><sub>i</sub> = <var>r</var><sub>min</sub><br>
+  <var>n</var><sub>top</sub> = 2 ⇒ down; &nbsp;&nbsp; <var>n</var><sub>top</sub> = 1 ⇒ up
+</div>
+<p>For example, {(0,0), (1,0), (0,1)} has two vertices with <var>r</var> = 0, so it points down. {(1,0), (0,1), (1,1)} has only one vertex with <var>r</var> = 0, so it points up.</p>
+<p>This integer test needs no area, side length, floating-point positions, or particular vertex winding. A board model can return the orientation on demand; the geometry layer can use it to select the appropriate mesh or transform.</p>
+
+<p>A triangle is complete when all three of its unit edges are present. Its center is the average of its three vertex positions:</p>
+<div class="formula"><var>x</var><sub>c</sub> = (<var>x</var><sub>1</sub> + <var>x</var><sub>2</sub> + <var>x</var><sub>3</sub>)/3, &nbsp;&nbsp; <var>y</var><sub>c</sub> = (<var>y</var><sub>1</sub> + <var>y</var><sub>2</sub> + <var>y</var><sub>3</sub>)/3</div>
+<p>No separate orientation marker needs to be stored: the three vertex coordinate pairs already determine every side, center, and orientation.</p>
+</section>
+
+<section id="positions">
+<h2>6. From peg to position</h2>
+<p>Use <var>x</var> for horizontal position and <var>y</var> for vertical position on the board diagram, with positive <var>y</var> pointing down. One +<var>q</var> step moves (<var>d</var>,0). One +<var>r</var> step moves right by <var>d</var>/2 and down by a height <var>h</var>.</p>
+
+<figure>
+<svg viewBox="0 0 650 330" role="img" aria-labelledby="spacing-title spacing-desc">
+  <title id="spacing-title">Why the row height is square root of three times d over two</title>
+  <desc id="spacing-desc">An equilateral triangle with side d. Its base is divided into two lengths d over two. Separate arrows mark those horizontal lengths and the perpendicular height h.</desc>
+  <defs><marker id="dim-arrow" markerWidth="8" markerHeight="8" refX="4" refY="4" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0,4 L8,0 L8,8 z" fill="#b8c4d0"></path></marker></defs>
+  <polygon points="160,90 400,90 280,298" fill="#202d38" stroke="#d5dee8" stroke-width="2"></polygon>
+  <path class="guide" d="M280,90 L280,298"></path>
+  <path class="dimension" d="M160,54 L280,54"></path><text class="small-label" x="220" y="42">d/2</text>
+  <path class="dimension" d="M280,54 L400,54"></path><text class="small-label" x="340" y="42">d/2</text>
+  <path class="dimension" d="M455,90 L455,298"></path><text class="label" x="514" y="186">h = √3d/2</text>
+  <text class="small-label" x="220" y="119">base length d</text>
+  <text class="small-label" x="362" y="207">slant length d</text>
+  <circle class="peg" cx="160" cy="90" r="7"></circle><text class="small-label" x="144" y="78">(q,r)</text>
+  <circle class="peg" cx="400" cy="90" r="7"></circle><text class="small-label" x="418" y="78">(q+1,r)</text>
+  <circle class="peg" cx="280" cy="298" r="7"></circle><text class="small-label" x="280" y="322">(q,r+1)</text>
+  <path d="M280,106 L296,106 L296,90" fill="none" stroke="#b8c4d0" stroke-width="1.5"></path>
+</svg>
+<figcaption>The horizontal half-step <var>d</var>/2 and vertical height <var>h</var> are components of the slanted step. The slanted step itself still has length <var>d</var>; its length is not <var>d</var>/2.</figcaption>
+</figure>
+
+<p>The height comes from an ordinary right triangle, without needing trigonometry:</p>
+<div class="formula"><var>h</var><sup>2</sup> + (<var>d</var>/2)<sup>2</sup> = <var>d</var><sup>2</sup> &nbsp;&nbsp; ⇒ &nbsp;&nbsp; <var>h</var> = √3<var>d</var>/2</div>
+<p>Adding <var>q</var> horizontal steps and <var>r</var> slanted steps gives the position of any peg:</p>
+<div class="formula">
+  <var>x</var> = <var>d</var>(<var>q</var> + <var>r</var>/2)<br>
+  <var>y</var> = (√3<var>d</var>/2)<var>r</var>
+</div>
+<p>This makes every neighbor distance equal to <var>d</var>:</p>
+<ul>
+  <li>east: displacement (<var>d</var>,0), length <var>d</var>;</li>
+  <li>southeast: displacement (<var>d</var>/2, √3<var>d</var>/2), length √(<var>d</var><sup>2</sup>/4 + 3<var>d</var><sup>2</sup>/4) = <var>d</var>;</li>
+  <li>northeast: displacement (<var>d</var>/2, −√3<var>d</var>/2), also length <var>d</var>.</li>
+</ul>
+
+<h3>Where 0.7 and 0.35 come from</h3>
+<p>Choose <var>d</var> = 0.7 board units. Then <var>d</var>/2 = 0.35 and √3<var>d</var>/2 = 0.35√3 ≈ 0.606218. Substitution gives:</p>
+<div class="formula"><var>x</var> = 0.7<var>q</var> + 0.35<var>r</var>, &nbsp;&nbsp; <var>y</var> = 0.35√3<var>r</var> ≈ 0.606218<var>r</var></div>
+<p>Thus 0.35 is not a second odd spacing choice; it is exactly half of 0.7. Keep the square root exact until a decimal position is needed. Choosing <var>d</var> = 1 instead gives the same lattice at a different size: <var>x</var> = <var>q</var> + <var>r</var>/2 and <var>y</var> = √3<var>r</var>/2.</p>
+<p><b>Worked example:</b> peg (0,1) is at (<var>d</var>/2, √3<var>d</var>/2). With <var>d</var> = 0.7, that is approximately (0.35, 0.606218). Peg (1,0) is at (0.7,0), so these two pegs and (0,0) form an equilateral triangle.</p>
+<p>For a scaled drawing with origin (<var>x</var><sub>0</sub>,<var>y</var><sub>0</sub>) and <var>k</var> drawing units per board unit, use <var>X</var> = <var>x</var><sub>0</sub> + <var>kx</var> and <var>Y</var> = <var>y</var><sub>0</sub> + <var>ky</var>. On a top-down board, the second plane coordinate may be named <var>z</var> instead of <var>y</var>; renaming it does not alter the math.</p>
+</section>
+
+<section id="nearest">
+<h2>7. From position to the nearest peg</h2>
+<p><b>Scope:</b> this section finds the nearest peg to a position on the board plane; it is not itself a 3D camera raycast. Camera picking can instead intersect the ray with static peg-sphere colliders, implemented analytically or through a physics-engine adapter. Another possible backend intersects the ray with the board plane and then applies this section. Those are different picking policies, not interchangeable steps in one calculation.</p>
+<p>First undo drawing scale and translation: <var>x</var> = (<var>X</var> − <var>x</var><sub>0</sub>)/<var>k</var> and <var>y</var> = (<var>Y</var> − <var>y</var><sub>0</sub>)/<var>k</var>. Then reverse the position formulas:</p>
+<div class="formula">
+  <var>r̃</var> = 2<var>y</var>/(√3<var>d</var>)<br>
+  <var>q̃</var> = <var>x</var>/<var>d</var> − <var>y</var>/(√3<var>d</var>)<br>
+  <var>s̃</var> = −<var>q̃</var> − <var>r̃</var>
+</div>
+<p>The tildes mean “continuous values”. They need not be integers, so (<var>q̃</var>,<var>r̃</var>) usually is not a peg.</p>
+<p>The exact meaning of “nearest” is: among all valid board pegs, choose the one that makes this squared distance smallest:</p>
+<div class="formula">(<var>x</var> − <var>d</var>(<var>q</var>+<var>r</var>/2))<sup>2</sup> + (<var>y</var> − √3<var>dr</var>/2)<sup>2</sup></div>
+<p>Comparing squared distances gives the same winner as comparing distances and avoids an unnecessary square root. On a small board, checking every valid peg is simple and exact; ties are discussed below.</p>
+
+<figure>
+<svg viewBox="0 0 620 310" role="img" aria-labelledby="nearest-title nearest-desc">
+  <title id="nearest-title">An off-peg position and its nearest peg</title>
+  <desc id="nearest-desc">A pink target near peg zero comma one. Dashed comparison lines lead to nearby pegs, with the shortest line highlighted.</desc>
+  <path class="grid-edge" d="M125,70 L395,70 M170,147.94 L440,147.94 M125,70 L170,147.94 M215,70 L260,147.94 M305,70 L350,147.94 M395,70 L440,147.94 M170,147.94 L215,70 M260,147.94 L305,70 M350,147.94 L395,70"></path>
+  <path d="M260,147.94 L266.43,134.29" stroke="#ff74a8" stroke-width="3"></path>
+  <path class="guide" d="M266.43,134.29 L215,70 M266.43,134.29 L305,70 M266.43,134.29 L350,147.94"></path>
+  <circle class="peg" cx="125" cy="70" r="7"></circle><circle class="peg" cx="215" cy="70" r="7"></circle><text class="small-label" x="215" y="48">0,0</text>
+  <circle class="peg" cx="305" cy="70" r="7"></circle><text class="small-label" x="305" y="48">1,0</text><circle class="peg" cx="395" cy="70" r="7"></circle>
+  <circle class="peg" cx="170" cy="147.94" r="7"></circle><circle class="selected" cx="260" cy="147.94" r="8"></circle><text class="small-label" x="245" y="176.94">0,1</text>
+  <circle class="peg" cx="350" cy="147.94" r="7"></circle><text class="small-label" x="365" y="176.94">1,1</text><circle class="peg" cx="440" cy="147.94" r="7"></circle>
+  <circle class="target" cx="266.43" cy="134.29" r="7"></circle><text class="small-label" x="380" y="222">Pink = off-peg position; green = nearest valid peg</text>
+</svg>
+<figcaption>For <var>d</var> = 0.7, the example position (<var>x</var>,<var>y</var>) = (0.4,0.5) gives <var>q̃</var> ≈ 0.1590, <var>r̃</var> ≈ 0.8248, and <var>s̃</var> ≈ −0.9838. The nearest peg is (0,1).</figcaption>
+</figure>
+
+<details>
+  <summary>Optional shortcut: round all three coordinates together</summary>
+  <p>On the infinite lattice, a nearest peg can be found without checking every peg, apart from ties. Round each continuous coordinate to the nearest integer, naming the results <var>Q</var>, <var>R</var>, and <var>S</var>. The rounded numbers may temporarily fail <var>Q</var> + <var>R</var> + <var>S</var> = 0, so make one correction:</p>
+  <ol>
+    <li>Compare |<var>Q</var> − <var>q̃</var>|, |<var>R</var> − <var>r̃</var>|, and |<var>S</var> − <var>s̃</var>|.</li>
+    <li>Find a coordinate with the largest rounding change.</li>
+    <li>Replace that one with the negative sum of the other two: <var>Q</var> = −<var>R</var> − <var>S</var>, or <var>R</var> = −<var>Q</var> − <var>S</var>, or <var>S</var> = −<var>Q</var> − <var>R</var>.</li>
+  </ol>
+  <p>In the worked example, the rounded values are <var>Q</var> = 0, <var>R</var> = 1, <var>S</var> = −1. They already sum to zero, so no correction is needed and the candidate is (0,1).</p>
+  <p><b>Rounding only <var>q̃</var> and <var>r̃</var> independently can select the wrong nearest peg.</b> It still produces integer lattice coordinates; nearestness is the issue. For example, at (<var>q̃</var>,<var>r̃</var>,<var>s̃</var>) = (0.45,0.35,−0.80), independent <var>q,r</var> rounding gives (0,0), while corrected three-coordinate rounding gives (1,0). Their squared distances from the continuous position are 0.4825<var>d</var><sup>2</sup> and 0.2325<var>d</var><sup>2</sup>, so (1,0) is nearer.</p>
+  <p>On a finite board, the nearest infinite-lattice peg can fall outside. If only valid board pegs may win, minimize squared distance over valid board pegs instead of accepting that outside result. The direct check over valid pegs remains the simplest finite-board rule.</p>
+</details>
+
+<div class="note"><b>Ties are real.</b> At the exact midpoint of a unit edge, both endpoints are equally near. There is no unique nearest peg unless an additional tie-breaking rule is supplied. Near the boundary, “nearest lattice point” and “nearest <em>valid board</em> peg” can also be different questions.</div>
+</section>
+
+<section id="choice">
+<h2>8. Why these coordinates fit the game</h2>
+<div class="scroll">
+<table>
+  <tr><th class="left">Game question</th><th class="left">Direct mathematical answer</th></tr>
+  <tr><td class="left">Is this peg on the board?</td><td class="left">Test max(|<var>q</var>|,|<var>r</var>|,|<var>s</var>|) ≤ <var>N</var>.</td></tr>
+  <tr><td class="left">What are its neighbors?</td><td class="left">Add the same six steps everywhere.</td></tr>
+  <tr><td class="left">Is this a unit edge?</td><td class="left">Check grid distance = 1.</td></tr>
+  <tr><td class="left">Which pegs form a band?</td><td class="left">Use <var>P</var>, <var>P</var>+<var>δ</var>, <var>P</var>+2<var>δ</var>, <var>P</var>+3<var>δ</var> along any of three axes.</td></tr>
+  <tr><td class="left">Which pegs form a triangle?</td><td class="left">Use one of two three-vertex constructions, then test board membership.</td></tr>
+  <tr><td class="left">Where should a peg be drawn?</td><td class="left">Use two multiples of integers <var>q</var>,<var>r</var>, with one spacing <var>d</var>.</td></tr>
+  <tr><td class="left">Which peg is nearest a position?</td><td class="left">Invert the same position formulas, then compare valid pegs or round all three coordinates with correction.</td></tr>
+</table>
+</div>
+
+<h3>Why not staggered row coordinates?</h3>
+<p>Offset rows look natural in a picture: row 0, row 1, and so on. But the coordinate addition for a diagonal neighbor depends on whether the starting row is odd or even. That creates separate neighbor and stepping rules. Conversion to axial coordinates removes those cases, and conversion back for display is unnecessary because the position formula already draws staggered rows.</p>
+<p>Explicitly writing (<var>q</var>,<var>r</var>,<var>s</var>) everywhere is also valid. It is the same model with a redundant third number. Writing (<var>q</var>,<var>r</var>) and deriving <var>s</var> = −<var>q</var> − <var>r</var> simply avoids repeating information.</p>
+<div class="summary"><b>Bottom line:</b> axial coordinates answer the shape and adjacency queries with uniform integer arithmetic. The position transform is a separate geometric step. Changing 0.7 to another positive spacing scales the drawing without changing a single game answer.</div>
+
+<h3>Counts for checking the constructions</h3>
+<p class="quick">If every valid peg, unit edge, four-peg band, and unit triangle is enumerated exactly once, these are the expected totals. The triangle total also follows the formula 6<var>N</var><sup>2</sup>.</p>
+<div class="scroll">
+<table>
+  <tr><th>Radius</th><th>Pegs</th><th>Unit edges</th><th>Four-peg bands</th><th>Unit triangles</th></tr>
+  <tr><td><var>N</var> = 2</td><td>19</td><td>42</td><td>12</td><td>24</td></tr>
+  <tr><td><var>N</var> = 5</td><td>91</td><td>240</td><td>174</td><td>150</td></tr>
+</table>
+</div>
+</section>
+</main>
+</body>
+</html>

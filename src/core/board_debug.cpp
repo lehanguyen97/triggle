@@ -9,8 +9,8 @@
 
 std::string board_to_ascii(const Board& board) {
   std::ostringstream out;
-  out << "pegs=" << board.pegs.size() << " lines=" << board.lines.size()
-      << " tris=" << board.tris.size() << " bands=" << board.bands.size()
+  out << "pegs=" << board.pegs.size() << " lines=" << board.candidate_bands.size()
+      << " tris=" << board.tris.size() << " bands=" << board.placed_bands.size()
       << " edges=" << board.edges.size() << " cur=" << board.cur << " scores=["
       << board.scores[0] << "," << board.scores[1] << "," << board.scores[2]
       << "," << board.scores[3] << "]\n";
@@ -46,10 +46,10 @@ std::string board_to_ascii(const Board& board) {
 
 std::string bands_to_ascii(const Board& board) {
   std::ostringstream out;
-  for (int i = 0; i < (int)board.bands.size(); ++i) {
+  for (int i = 0; i < (int)board.placed_bands.size(); ++i) {
     out << "band[" << i << "]:";
     for (int k = 0; k < 4; ++k) {
-      int idx = board.bands[i].pegs[k];
+      int idx = board.placed_bands[i].pegs[k];
       out << " " << idx;
       if (idx >= 0 && idx < (int)board.pegs.size()) {
         out << "(q=" << board.pegs[idx].q << ",r=" << board.pegs[idx].r << ")";

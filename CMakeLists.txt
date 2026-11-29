@@ -35,6 +35,7 @@ FetchContent_MakeAvailable(glm SDL3)
 add_library(core STATIC
   src/core/board.cpp
   src/core/board.h
+  src/core/picking.h
   src/core/board_debug.cpp
   src/core/board_debug.h)
 target_compile_definitions(core PUBLIC

@@ -8,8 +8,10 @@ Common commands: `cmake -B build && cmake --build build`,
 
 Build: `src/core/{board.{h,cpp},camera.{h,cpp}}`, `tests/board_test.cpp` (assert framework TBD).
 Entry: `docs/game-spec.md §1` read. Exit gate:
-- `Board(5)`: 91 pegs / 174 lines / 145 tris (TC-01).
-- `can_place` matrix (TC-02), triangle claim + score/turn (TC-03), replay determinism (TC-04).
+- `Board(5)`: 91 pegs / 174 candidate bands / 150 tris (TC-01).
+- `can_place` matrix (TC-02), ambiguous-pair candidate enumeration, triangle orientation/center
+  queries, triangle claim + score/turn (TC-03), replay determinism (TC-04), and game-over/token/tie
+  rules (TC-08).
 - `clang-format --dry-run --Werror` clean. Tag `m0`.
 
 ## M1 — RHI bring-up: triangle (one backend)
@@ -27,15 +29,18 @@ Entry: game-spec vertex format fixed. Exit gate:
 
 ## M2 — chess scene (PBR-ready, 2 groups, 2 passes)
 
-Build: board fan + sphere peg + band quad generators (game-spec §2, `PNC` 40B +
+Build: separate `BoardMeshBuilder` (board fan + claimed-triangle + band quad generators),
+shared UV sphere peg mesh with per-peg transforms (game-spec §2, `PNC` 40B +
 `PNUV` 32B, `attrs[8]`), `PipelineBuilder`, `GLOBAL(0)+MATERIAL(1)`,
 game-side `Global(~256B: view_proj+light_vp+cam_pos+light_dir/light_color)` +
 `Material(64B)` + `RSamplerDesc` (repeat/mip/aniso), hidden `upload_buffer` +
 `upload_texture(level,rect, offline mips)`, `DrawContext vector<RenderObject>` sorted by material,
-orbit camera + `pick_peg` + click-click place.
+orbit camera + `PegPicker` input + default `AnalyticPegPicker` + click-click place. A future
+Box3D adapter is optional and is not an M2 dependency or gate.
 Entry: M1 triangle green. Exit gate:
 - 91 pegs + board + bands render with correct depth; per-draw `bind_group(1)` rebind;
-  `cam_dist∈[4,25]`; TC-05 (band mesh 12v/18i) + TC-06 (scripted placement) pass.
+  `cam_dist∈[4,25]`; TC-05 (band mesh 12v/18i) + TC-06 (scripted placement) +
+  TC-07 (picking backend conformance) pass.
   Direct-lit PBR (base_color sRGB + mr linear) correct; orbit zoom shows no shimmer (mips).
 - Learn: VMA staging, 1:1 descriptor allocator, `MaterialInstance`. Stretch (not gate):
   explicit `transfer_buffer+cycle` when per-frame UBO churn proves it. Tag `m2`.
@@ -43,7 +48,8 @@ Entry: M1 triangle green. Exit gate:
 ## M3 — parity + polish (shadow + drag + glTF-prop)
 
 Build: shadow depth target (`cull_front`, board excluded, `Depth+Comparison+Clamp` sampler),
-drag + preview mesh (`y=0.07`, premul-alpha `blend` preset), scores/border colors,
+drag + preview mesh (`y=0.07`, premul-alpha `blend` preset), scores/border colors +
+game-over title/console feedback,
 cylinder pegs, `upload_texture` for `base_color+metallic_roughness+normal+occlusion` +
 `double_sided` pipeline variant for glTF prop.
 Entry: M2 scene green. Exit gate:
