@@ -18,7 +18,8 @@ Entry: `docs/game-spec.md §1` read. Exit gate:
 
 Build: `src/rhi/rhi.h` (exact §1–2 of `rhi-design.md` v1.1), one backend
 (`rhi/vulkan/` on Linux else `rhi/webgpu/`), `src/platform/sdl_main.cpp`,
-`shaders/quad.slang -> quad.spv + quad.wgsl + quad_layout.h` via `slangc` CMake rule.
+`shaders/quad.slang -> quad.spv + quad.wgsl` via `slangc` CMake rules, with
+`src/platform/quad_layout.h` as the hand-authored ABI contract.
 Entry: game-spec vertex format fixed. Exit gate:
 - Window opens at 800×600, one `begin_render_pass(CLEAR)->draw->end_pass` triangle, resize safe
   (`acquire_swapchain==false → resize → skip frame`, covers hidden/0-size, no error),

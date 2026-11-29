@@ -55,9 +55,10 @@ group 1 = MATERIAL (`binding0` = material UBO, game-defined `Material{base_color
 `binding1..4` = up to 4 PBR maps `base_color(sRGB)+metallic_roughness(linear)+normal(linear)+occlusion`).
 Group 2 reserved for OBJECT/push. `binding7` of every group reserved for the future bindless table (`M4`);
 SHALL be left undeclared in v1.1 shaders so M4 is additive, not a renumber.
-`slangc` SHALL emit `.spv` (`vk::binding`) + `.wgsl` (`@group/@binding`) plus a
-generated `*_layout.h` with the `RShaderLayout` above; runtime SHALL NOT
-parse/reflect WGSL. Source discipline: `vec3` = 16B aligned (explicit padding),
+`slangc` SHALL emit `.spv` (`vk::binding`) + `.wgsl` (`@group/@binding`).
+Simple/stable interfaces use hand-authored layout headers checked by C++ static assertions
+plus a compact offline reflection contract; runtime SHALL NOT parse/reflect WGSL.
+Source discipline: `vec3` = 16B aligned (explicit padding),
 no implicit-derivative sampling after non-uniform `discard` (use explicit LOD),
 depth vs comparison sampling are distinct `RSample/RSampler` facts.
 

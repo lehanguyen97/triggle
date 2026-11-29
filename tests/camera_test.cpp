@@ -1,18 +1,17 @@
-#include "test_cases.h"
+#include <gtest/gtest.h>
 
 #include "camera.h"
-#include "test_assert.h"
 
 #include <cmath>
 #include <limits>
 
 namespace {
 void check_near(float actual, float expected, float tolerance = 1.0e-5F) {
-  CHECK(std::abs(actual - expected) <= tolerance);
+  EXPECT_NEAR(actual, expected, tolerance);
 }
 
 void check_vec_near(const glm::vec3& actual, const glm::vec3& expected, float tolerance = 1.0e-5F) {
-  CHECK(glm::length(actual - expected) <= tolerance);
+  EXPECT_NEAR(glm::length(actual - expected), 0.0F, tolerance);
 }
 
 float matrix_difference(const glm::mat4& left, const glm::mat4& right) {
@@ -26,11 +25,11 @@ float matrix_difference(const glm::mat4& left, const glm::mat4& right) {
 }
 
 void check_mat_near(const glm::mat4& left, const glm::mat4& right, float tolerance = 1.0e-5F) {
-  CHECK(matrix_difference(left, right) <= tolerance);
+  EXPECT_NEAR(matrix_difference(left, right), 0.0F, tolerance);
 }
 } // namespace
 
-void test_camera_center_and_corner_rays() {
+TEST(camera_test, camera_center_and_corner_rays) {
   Camera camera;
   camera.target = glm::vec3(0.0F);
   camera.yaw = 0.0F;
@@ -40,7 +39,7 @@ void test_camera_center_and_corner_rays() {
   const glm::mat4 view_proj = camera.view_proj();
 
   const std::optional<PickRay> center = camera.pick_ray(320.0F, 240.0F, 640, 480);
-  CHECK(center.has_value());
+  ASSERT_TRUE(center.has_value());
   check_near(center->origin.x, 0.0F);
   check_near(center->origin.y, 0.0F);
   check_near(center->origin.z, 9.9F);
@@ -58,19 +57,19 @@ void test_camera_center_and_corner_rays() {
 
   const std::optional<PickRay> top_left = camera.pick_ray(0.0F, 0.0F, 640, 480);
   const std::optional<PickRay> bottom_right = camera.pick_ray(640.0F, 480.0F, 640, 480);
-  CHECK(top_left.has_value());
-  CHECK(bottom_right.has_value());
-  CHECK(top_left->direction.x < 0.0F);
-  CHECK(top_left->direction.y > 0.0F);
-  CHECK(top_left->direction.z < 0.0F);
-  CHECK(bottom_right->direction.x > 0.0F);
-  CHECK(bottom_right->direction.y < 0.0F);
-  CHECK(bottom_right->direction.z < 0.0F);
+  ASSERT_TRUE(top_left.has_value());
+  ASSERT_TRUE(bottom_right.has_value());
+  EXPECT_LT(top_left->direction.x, 0.0F);
+  EXPECT_GT(top_left->direction.y, 0.0F);
+  EXPECT_LT(top_left->direction.z, 0.0F);
+  EXPECT_GT(bottom_right->direction.x, 0.0F);
+  EXPECT_LT(bottom_right->direction.y, 0.0F);
+  EXPECT_LT(bottom_right->direction.z, 0.0F);
   check_near(glm::length(top_left->direction), 1.0F);
   check_near(glm::length(bottom_right->direction), 1.0F);
 }
 
-void test_camera_orbit_and_zoom() {
+TEST(camera_test, camera_orbit_and_zoom) {
   Camera camera;
   camera.target = glm::vec3(1.0F, 2.0F, 3.0F);
   camera.yaw = 0.2F;
@@ -81,7 +80,7 @@ void test_camera_orbit_and_zoom() {
   check_near(camera.yaw, 0.5F);
   check_near(camera.pitch, 0.3F);
   check_vec_near(camera.target, glm::vec3(1.0F, 2.0F, 3.0F));
-  CHECK(matrix_difference(before_orbit, camera.view_proj()) > 1.0e-6F);
+  EXPECT_GT(matrix_difference(before_orbit, camera.view_proj()), 1.0e-6F);
   camera.orbit(0.0F, 10.0F);
   check_near(camera.pitch, 10.3F);
 
@@ -108,14 +107,14 @@ void test_camera_orbit_and_zoom() {
   check_mat_near(high_view_proj, direct_high.view_proj());
 }
 
-void test_camera_aspect_updates() {
+TEST(camera_test, camera_aspect_updates) {
   Camera camera;
   const glm::mat4 initial = camera.view_proj();
   const float wide_aspect = 16.0F / 9.0F;
   camera.set_aspect(wide_aspect);
   check_near(camera.aspect, wide_aspect);
   const glm::mat4 wide = camera.view_proj();
-  CHECK(matrix_difference(initial, wide) > 1.0e-6F);
+  EXPECT_GT(matrix_difference(initial, wide), 1.0e-6F);
   const float expected_scale = 1.0F / (std::tan(glm::radians(45.0F) * 0.5F) * wide_aspect);
   check_near(wide[0][0], expected_scale);
 
@@ -127,18 +126,18 @@ void test_camera_aspect_updates() {
   check_mat_near(wide, camera.view_proj());
 }
 
-void test_camera_invalid_rays() {
+TEST(camera_test, camera_invalid_rays) {
   Camera camera;
-  CHECK(!camera.pick_ray(10.0F, 10.0F, 0, 100).has_value());
-  CHECK(!camera.pick_ray(10.0F, 10.0F, 100, 0).has_value());
-  CHECK(!camera.pick_ray(10.0F, 10.0F, -1, 100).has_value());
-  CHECK(!camera.pick_ray(10.0F, 10.0F, 100, -1).has_value());
-  CHECK(!camera.pick_ray(std::numeric_limits<float>::quiet_NaN(), 10.0F, 100, 100).has_value());
-  CHECK(!camera.pick_ray(10.0F, std::numeric_limits<float>::infinity(), 100, 100).has_value());
+  EXPECT_FALSE(camera.pick_ray(10.0F, 10.0F, 0, 100).has_value());
+  EXPECT_FALSE(camera.pick_ray(10.0F, 10.0F, 100, 0).has_value());
+  EXPECT_FALSE(camera.pick_ray(10.0F, 10.0F, -1, 100).has_value());
+  EXPECT_FALSE(camera.pick_ray(10.0F, 10.0F, 100, -1).has_value());
+  EXPECT_FALSE(camera.pick_ray(std::numeric_limits<float>::quiet_NaN(), 10.0F, 100, 100).has_value());
+  EXPECT_FALSE(camera.pick_ray(10.0F, std::numeric_limits<float>::infinity(), 100, 100).has_value());
 
   const glm::mat4 singular(0.0F);
-  CHECK(!Camera::screen_ray(50.0F, 50.0F, 100, 100, singular).has_value());
+  EXPECT_FALSE(Camera::screen_ray(50.0F, 50.0F, 100, 100, singular).has_value());
   glm::mat4 non_finite(1.0F);
   non_finite[0][0] = std::numeric_limits<float>::infinity();
-  CHECK(!Camera::screen_ray(50.0F, 50.0F, 100, 100, non_finite).has_value());
+  EXPECT_FALSE(Camera::screen_ray(50.0F, 50.0F, 100, 100, non_finite).has_value());
 }
