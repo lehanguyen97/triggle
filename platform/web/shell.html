@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Triggle</title>
+  <style>
+    html, body { margin: 0; background: #000; height: 100%; }
+    body { display: grid; place-items: center; height: 100vh; }
+    #canvas { width: 100vw; height: 100vh; object-fit: contain; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" oncontextmenu="event.preventDefault()"></canvas>
+  <div id="triggle-nowebgpu" style="display:none;max-width:40em;color:#eee;font:14px/1.5 sans-serif">
+    <p><b>Triggle needs WebGPU, which this browser did not provide.</b></p>
+    <p>In Firefox: open <code>about:config</code>, set
+    <code>dom.webgpu.enabled</code> to <code>true</code>, restart, and reload.
+    You can confirm with <code>navigator.gpu</code> in the devtools console
+    (it must not be <code>undefined</code>).</p>
+  </div>
+  <script>
+  (function () {
+    var ready = false;
+    try {
+      ready = !!navigator.gpu && !!document.getElementById('canvas').getContext('webgpu');
+    } catch (e) {
+      ready = false;
+    }
+    if (!ready) {
+      document.getElementById('canvas').style.display = 'none';
+      document.getElementById('triggle-nowebgpu').style.display = 'block';
+    }
+  })();
+  </script>
+  <script>var Module = { canvas: document.getElementById('canvas') };</script>
+  {{{ SCRIPT }}}
+</body>
+</html>

@@ -265,6 +265,8 @@ struct VulkanDevice::Impl {
   void drain_live_resources();
 
   RErr upload_device_local(BufferSlot& dst, size_t off, const void* data, size_t size);
+  RErr readback_preflight(bool& supported, VkFormat& format);
+  bool supports_swapchain_readback();
   RErr readback_swapchain(VulkanSwapchainReadback& readback, bool& supported);
 
   rhi::vulkan::VulkanContext context_;
@@ -1771,6 +1773,38 @@ RErr VulkanDevice::Impl::upload_buffer(RHandle handle, size_t off, const void* d
   return upload_device_local(*slot, off, data, size);
 }
 
+RErr VulkanDevice::Impl::readback_preflight(bool& supported, VkFormat& format) {
+  supported = true;
+  VkSurfaceCapabilitiesKHR capabilities{};
+  VkResult result =
+    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context_.physical_device, context_.surface, &capabilities);
+  if (result != VK_SUCCESS) {
+    return map_vk_result(context_, result);
+  }
+  if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0) {
+    supported = false;
+    return RErr::BadState;
+  }
+
+  format = swapchain_.format();
+  if (format != VK_FORMAT_B8G8R8A8_SRGB && format != VK_FORMAT_R8G8B8A8_SRGB) {
+    return RErr::BadState;
+  }
+  VkFormatProperties format_properties{};
+  vkGetPhysicalDeviceFormatProperties(context_.physical_device, format, &format_properties);
+  if ((format_properties.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) == 0) {
+    supported = false;
+    return RErr::BadState;
+  }
+  return RErr::Ok;
+}
+
+bool VulkanDevice::Impl::supports_swapchain_readback() {
+  bool supported = false;
+  VkFormat format = VK_FORMAT_UNDEFINED;
+  return readback_preflight(supported, format) == RErr::Ok && supported;
+}
+
 RErr VulkanDevice::Impl::readback_swapchain(VulkanSwapchainReadback& readback, bool& supported) {
   supported = true;
   readback = {};
@@ -1784,32 +1818,14 @@ RErr VulkanDevice::Impl::readback_swapchain(VulkanSwapchainReadback& readback, b
     return state;
   }
 
-  VkSurfaceCapabilitiesKHR capabilities{};
-  VkResult result =
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context_.physical_device, context_.surface, &capabilities);
-  if (result != VK_SUCCESS) {
-    return map_vk_result(context_, result);
+  VkFormat format = VK_FORMAT_UNDEFINED;
+  const RErr preflight = readback_preflight(supported, format);
+  if (preflight != RErr::Ok) {
+    return preflight;
   }
-  if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0) {
-    supported = false;
-    return RErr::BadState;
-  }
-
-  const VkFormat format = swapchain_.format();
-  VulkanReadbackFormat readback_format = VulkanReadbackFormat::Bgra8Srgb;
-  if (format == VK_FORMAT_B8G8R8A8_SRGB) {
-    readback_format = VulkanReadbackFormat::Bgra8Srgb;
-  } else if (format == VK_FORMAT_R8G8B8A8_SRGB) {
-    readback_format = VulkanReadbackFormat::Rgba8Srgb;
-  } else {
-    return RErr::BadState;
-  }
-  VkFormatProperties format_properties{};
-  vkGetPhysicalDeviceFormatProperties(context_.physical_device, format, &format_properties);
-  if ((format_properties.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) == 0) {
-    supported = false;
-    return RErr::BadState;
-  }
+  const VulkanReadbackFormat readback_format =
+    format == VK_FORMAT_R8G8B8A8_SRGB ? VulkanReadbackFormat::Rgba8Srgb : VulkanReadbackFormat::Bgra8Srgb;
+  VkResult result = VK_SUCCESS;
 
   const VkExtent2D extent = swapchain_.extent();
   const VkImage image = swapchain_.current_image();
@@ -2287,7 +2303,12 @@ RErr VulkanDevice::Impl::present() {
   return pending_error_;
 }
 
-RErr VulkanDevice::readback_swapchain(VulkanSwapchainReadback& readback, bool& supported) {
+bool VulkanDevice::supports_swapchain_readback() {
+  return impl_->supports_swapchain_readback();
+}
+
+RErr VulkanDevice::readback_swapchain(VulkanSwapchainReadback& readback) {
+  bool supported = false;
   return impl_->readback_swapchain(readback, supported);
 }
 

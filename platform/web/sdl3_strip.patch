@@ -1,0 +1,38 @@
+--- a/src/events/SDL_mouse.c
++++ b/src/events/SDL_mouse.c
+@@ -320,7 +320,9 @@
+     /* Create a dummy mouse cursor for video backends that don't support true cursors,
+      * so that mouse grab and focus functionality will work.
+      */
+-    if (!mouse->def_cursor) {
++    // sdl3_strip.patch: the Emscripten backend always sets def_cursor, and this dummy
++    // cursor is what links SDL_ConvertSurface (all blitters) for every app.
++    if (0 && !mouse->def_cursor) {
+         SDL_Surface *surface = SDL_CreateSurface(1, 1, SDL_PIXELFORMAT_ARGB8888);
+         if (surface) {
+             SDL_memset(surface->pixels, 0, (size_t)surface->h * surface->pitch);
+--- a/src/video/emscripten/SDL_emscriptenmouse.c
++++ b/src/video/emscripten/SDL_emscriptenmouse.c
+@@ -74,7 +74,9 @@
+     const char *cursor_url = NULL;
+     SDL_Surface *conv_surf;
+ 
+-    conv_surf = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
++    // sdl3_strip.patch: no color cursors, so SDL_ConvertSurface (all blitters) isn't linked.
++    SDL_Unsupported();
++    conv_surf = NULL;
+ 
+     if (!conv_surf) {
+         return NULL;
+--- a/src/video/emscripten/SDL_emscriptenvideo.c
++++ b/src/video/emscripten/SDL_emscriptenvideo.c
+@@ -157,7 +157,8 @@
+ 
+     device->CreateSDLWindow = Emscripten_CreateWindow;
+     device->SetWindowTitle = Emscripten_SetWindowTitle;
+-    device->SetWindowIcon = Emscripten_SetWindowIcon;
++    // sdl3_strip.patch: no window icon (favicon), so the PNG writer and SDL_ConvertSurface aren't linked.
++    // device->SetWindowIcon = Emscripten_SetWindowIcon;
+     /*device->SetWindowPosition = Emscripten_SetWindowPosition;*/
+     device->SetWindowSize = Emscripten_SetWindowSize;
+     device->SetWindowResizable = Emscripten_SetWindowResizable;

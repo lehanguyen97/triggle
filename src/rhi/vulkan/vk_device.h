@@ -16,6 +16,10 @@ struct VulkanSwapchainReadback {
   std::vector<uint8_t> pixels;
 };
 
+// Version of the public test-capture interface below. Bump whenever the
+// readback semantics or VulkanSwapchainReadback change.
+inline constexpr uint32_t VULKAN_TEST_CAPTURE_VERSION = 1;
+
 class VulkanDevice final : public Device {
 public:
   VulkanDevice();
@@ -40,12 +44,14 @@ public:
   RErr present() override;
   int get_index(RHandle) override;
 
+  // Test-capture interface v1 (VULKAN_TEST_CAPTURE_VERSION): snapshot the
+  // just-submitted swapchain image into host RGBA bytes before present.
+  // Repeatable once per submitted frame. Query supports_swapchain_readback()
+  // first; readback_swapchain() returns BadState when readback is unsupported.
+  bool supports_swapchain_readback();
+  RErr readback_swapchain(VulkanSwapchainReadback& readback);
+
 private:
-  friend struct VulkanDeviceTestAccess;
-
-  // Test-only snapshot of the submitted swapchain image, before present.
-  RErr readback_swapchain(VulkanSwapchainReadback& readback, bool& supported);
-
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };

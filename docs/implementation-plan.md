@@ -17,7 +17,8 @@ Entry: `docs/game-spec.md §1` read. Exit gate:
 ## M1 — RHI bring-up: triangle (one backend)
 
 Build: `src/rhi/rhi.h` (exact §1–2 of `rhi-design.md` v1.1), one backend
-(`rhi/vulkan/` on Linux else `rhi/webgpu/`), `src/platform/sdl_main.cpp`,
+(`rhi/vulkan/` native; `rhi/webgpu/` is the Emscripten browser build, same
+triangle, `build-web/` — see `README.md`), `src/platform/sdl_main.cpp`,
 `shaders/quad.slang -> quad.spv + quad.wgsl` via `slangc` CMake rules, with
 `src/platform/quad_layout.h` as the hand-authored ABI contract.
 Entry: game-spec vertex format fixed. Exit gate:

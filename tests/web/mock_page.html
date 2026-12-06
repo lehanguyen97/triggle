@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>triggle web test contract v1 mock</title>
+<style>
+  html, body { margin: 0; background: #000; }
+  #canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="canvas" width="2" height="2"></canvas>
+<script>
+// Standalone implementation of the pinned web test contract v1
+// (docs/test_restructure_plan.md) so the Node CDP driver is testable before
+// the real app publishes the object. The driver bootstraps
+// window.__triggle_test via Page.addScriptToEvaluateOnNewDocument; this page
+// merges that object instead of replacing it so readback_enabled survives.
+//
+// Canned 2x2 top-down RGBA8 frame (16 bytes), clear color plus one strongly
+// differing pixel so the driver's blank check passes:
+//
+//   pixel (0,0): ff 00 00 ff   red      (differs from the clear color)
+//   pixel (1,0): 27 27 38 ff   clear    (39, 39, 56, 255)
+//   pixel (0,1): 27 27 38 ff   clear
+//   pixel (1,1): 27 27 38 ff   clear
+//
+//   base64: /wAA/ycnOP8nJzj/Jyc4/w==
+//   FNV-1a 64 over those 16 bytes: ca23a6b44127ad7c
+//   (offset 0xcbf29ce484222325, prime 0x100000001b3, masked to 64 bits)
+//
+// tests/web/mock_2x2.txt is the matching four-token baseline:
+//   `2 2 rgba8_srgb ca23a6b44127ad7c`
+// It was produced by running:
+//   TRIGGLE_UPDATE_BASELINES=1 node tests/web/driver.mjs \
+//     --serve-dir tests/web --page mock_page.html --sizes 2x2 --label mock \
+//     --baseline-dir tests/web --artifact-dir /tmp
+(() => {
+  "use strict";
+
+  const CANNED_WIDTH = 2;
+  const CANNED_HEIGHT = 2;
+  const CANNED_BASE64 = "/wAA/ycnOP8nJzj/Jyc4/w==";
+  const READY_FRAME_COUNT = 3;
+
+  const existing = window.__triggle_test || {};
+  const test = Object.assign({
+    version: 1,
+    frames: 0,
+    ready: false,
+    error: null,
+    device_error: null,
+    readback_enabled: false,
+    capture_requested: false,
+    readback: null,
+    resize_requested: null,
+    resize_applied: null,
+  }, existing);
+  test.version = 1;
+  window.__triggle_test = test;
+
+  const canvas = document.getElementById("canvas");
+
+  function on_frame() {
+    if (test.resize_requested !== null && test.resize_requested !== undefined) {
+      const requested = test.resize_requested;
+      canvas.width = requested.width;
+      canvas.height = requested.height;
+      test.resize_applied = { width: requested.width, height: requested.height };
+      test.resize_requested = null;
+    }
+
+    if (test.capture_requested) {
+      test.capture_requested = false;
+      if (!test.readback_enabled) {
+        test.readback = { status: -1, error: "readback disabled" };
+      } else {
+        test.readback = {
+          status: 1,
+          width: CANNED_WIDTH,
+          height: CANNED_HEIGHT,
+          base64: CANNED_BASE64,
+        };
+      }
+    }
+
+    test.frames += 1;
+    if (test.frames >= READY_FRAME_COUNT) {
+      test.ready = true;
+    }
+    window.requestAnimationFrame(on_frame);
+  }
+
+  window.requestAnimationFrame(on_frame);
+})();
+</script>
+</body>
+</html>

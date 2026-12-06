@@ -3,7 +3,7 @@
 
 # Build tree (includes FetchContent sources under build/_deps)
 build/
-build-wasm/
+build-web/
 
 # clangd / editor cache
 .cache/
