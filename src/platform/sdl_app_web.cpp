@@ -6,7 +6,6 @@
 #include "rhi/webgpu/webgpu_device.h"
 
 #include <new>
-#include <optional>
 
 namespace {
 // Web (Emscripten/WebGPU) composition: fixed-size canvas, asynchronous
@@ -35,27 +34,12 @@ protected:
     return created;
   }
 
-  bool after_device_init() override {
-    renderer_created = false;
-    return true;
+  void on_device_failed() override {
+    web_hooks.publish_webgpu_init_failure();
   }
 
-  std::optional<SDL_AppResult> device_settled() override {
-    if (device_.is_failed()) {
-      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "WebGPU device failed to initialize");
-      web_hooks.publish_webgpu_init_failure();
-      return SDL_APP_FAILURE;
-    }
-    if (!device_.is_ready()) {
-      return SDL_APP_CONTINUE;
-    }
-    if (!renderer_created) {
-      if (!create_renderer()) {
-        return SDL_APP_FAILURE;
-      }
-    }
+  void before_frame() override {
     web_hooks.poll_resize_request(window, resize_pending);
-    return std::nullopt;
   }
 
   void after_resize_applied(int width, int height) override {

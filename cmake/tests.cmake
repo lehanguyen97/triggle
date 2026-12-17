@@ -22,7 +22,9 @@ add_test(NAME core COMMAND tests)
 add_executable(rhi_tests
   tests/rhi_handle_test.cpp
   tests/rhi_cmd_state_test.cpp
-  tests/rhi_layout_test.cpp)
+  tests/rhi_layout_test.cpp
+  tests/app_options_test.cpp
+  src/platform/app_options.cpp)
 target_include_directories(rhi_tests PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/src"
   "${shader_output_dir}")

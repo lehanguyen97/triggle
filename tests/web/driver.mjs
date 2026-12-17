@@ -45,6 +45,14 @@ const CHROMIUM_PATH_NAMES = [
   "chrome",
 ];
 
+const MACOS_CHROMIUM_PATHS = [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+  path.join(os.homedir(), "Applications", "Google Chrome.app", "Contents", "MacOS", "Google Chrome"),
+  path.join(os.homedir(), "Applications", "Chromium.app", "Contents", "MacOS", "Chromium"),
+];
+
 // Launch flags pinned so every run exercises the same SwiftShader WebGPU
 // configuration.
 const CHROMIUM_ARGUMENTS = [
@@ -204,7 +212,8 @@ function find_in_path(name) {
 }
 
 function find_chromium(explicit) {
-  const candidates = [explicit, process.env.TRIGGLE_CHROMIUM, ...CHROMIUM_PATH_NAMES];
+  const platform_paths = process.platform === "darwin" ? MACOS_CHROMIUM_PATHS : [];
+  const candidates = [explicit, process.env.TRIGGLE_CHROMIUM, ...CHROMIUM_PATH_NAMES, ...platform_paths];
   for (const candidate of candidates) {
     if (!candidate) {
       continue;
@@ -215,8 +224,14 @@ function find_chromium(explicit) {
     } else {
       resolved = find_in_path(candidate);
     }
-    if (resolved && fs.existsSync(resolved)) {
+    if (!resolved) {
+      continue;
+    }
+    try {
+      fs.accessSync(resolved, fs.constants.X_OK);
       return resolved;
+    } catch {
+      // Keep looking.
     }
   }
   return null;

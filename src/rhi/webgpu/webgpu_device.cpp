@@ -116,10 +116,10 @@ struct WebGPUDevice::Impl {
 
   struct FrameCmd final : public Cmd {
     void begin_render_pass(const RPassDesc& desc) override;
-    void bind_pipeline(RHandle handle) override;
-    void bind_group(uint8_t group, RHandle handle) override;
-    void bind_vertex(RHandle handle) override;
-    void bind_index(RHandle handle) override;
+    void bind_pipeline(RPipelineHandle handle) override;
+    void bind_group(uint8_t group, RGroupHandle handle) override;
+    void bind_vertex(RBufferHandle handle) override;
+    void bind_index(RBufferHandle handle) override;
     void push_vertex_uniform(uint8_t, const void*, size_t) override {}
     void push_fragment_uniform(uint8_t, const void*, size_t) override {}
     void draw_indexed(uint32_t base, uint32_t count, uint32_t instances) override;
@@ -130,10 +130,10 @@ struct WebGPUDevice::Impl {
     WGPURenderPassEncoder pass = nullptr;
     WGPUTextureView view = nullptr;
     WGPUTexture texture = nullptr;
-    RHandle pipeline = 0;
-    RHandle groups[2] = {0, 0};
-    RHandle vertex = 0;
-    RHandle index = 0;
+    RPipelineHandle pipeline{};
+    RGroupHandle groups[2]{};
+    RBufferHandle vertex{};
+    RBufferHandle index{};
     bool broken = false;
     bool pass_open = false;
   };
@@ -176,8 +176,8 @@ struct WebGPUDevice::Impl {
 
   void configure_surface();
   bool ensure_readback_texture();
-  RHandle alloc_slot(SlotKind kind);
-  Slot* resolve(RHandle handle, SlotKind kind);
+  uint32_t alloc_slot(SlotKind kind);
+  Slot* resolve(uint32_t raw_handle, SlotKind kind);
   bool ensure_group_layout(uint8_t group);
 };
 
@@ -405,7 +405,7 @@ bool WebGPUDevice::Impl::ensure_readback_texture() {
   return readback_texture != nullptr;
 }
 
-RHandle WebGPUDevice::Impl::alloc_slot(SlotKind kind) {
+uint32_t WebGPUDevice::Impl::alloc_slot(SlotKind kind) {
   for (size_t index = 0; index < slots.size(); ++index) {
     Slot& slot = slots[index];
     if (slot.active) {
@@ -432,9 +432,9 @@ RHandle WebGPUDevice::Impl::alloc_slot(SlotKind kind) {
   return make_handle(1, static_cast<uint32_t>(slots.size()));
 }
 
-Slot* WebGPUDevice::Impl::resolve(RHandle handle, SlotKind kind) {
-  const uint32_t index = handle & HANDLE_INDEX_MASK;
-  const uint16_t generation = static_cast<uint16_t>(handle >> 16u);
+Slot* WebGPUDevice::Impl::resolve(uint32_t raw_handle, SlotKind kind) {
+  const uint32_t index = raw_handle & HANDLE_INDEX_MASK;
+  const uint16_t generation = static_cast<uint16_t>(raw_handle >> 16u);
   if (index == 0 || index > slots.size()) {
     return nullptr;
   }
@@ -472,7 +472,7 @@ bool WebGPUDevice::Impl::ensure_group_layout(uint8_t group) {
 }
 
 void WebGPUDevice::Impl::FrameCmd::begin_render_pass(const RPassDesc& desc) {
-  if (!impl || impl->phase != WebGPUDevice::Impl::Phase::Ready || desc.color == 0 || desc.depth != 0) {
+  if (!impl || impl->phase != WebGPUDevice::Impl::Phase::Ready || !desc.color || desc.depth) {
     broken = true;
     return;
   }
@@ -540,23 +540,23 @@ void WebGPUDevice::Impl::FrameCmd::begin_render_pass(const RPassDesc& desc) {
   broken = !pass_open;
 }
 
-void WebGPUDevice::Impl::FrameCmd::bind_pipeline(RHandle handle) {
+void WebGPUDevice::Impl::FrameCmd::bind_pipeline(RPipelineHandle handle) {
   pipeline = handle;
-  groups[0] = 0;
-  groups[1] = 0;
+  groups[0] = {};
+  groups[1] = {};
 }
 
-void WebGPUDevice::Impl::FrameCmd::bind_group(uint8_t group, RHandle handle) {
+void WebGPUDevice::Impl::FrameCmd::bind_group(uint8_t group, RGroupHandle handle) {
   if (group < 2) {
     groups[group] = handle;
   }
 }
 
-void WebGPUDevice::Impl::FrameCmd::bind_vertex(RHandle handle) {
+void WebGPUDevice::Impl::FrameCmd::bind_vertex(RBufferHandle handle) {
   vertex = handle;
 }
 
-void WebGPUDevice::Impl::FrameCmd::bind_index(RHandle handle) {
+void WebGPUDevice::Impl::FrameCmd::bind_index(RBufferHandle handle) {
   index = handle;
 }
 
@@ -564,18 +564,18 @@ void WebGPUDevice::Impl::FrameCmd::draw_indexed(uint32_t base, uint32_t count, u
   if (broken || !pass_open || !impl) {
     return;
   }
-  Slot* pipeline_slot = impl->resolve(pipeline, SlotKind::Pipeline);
-  Slot* vertex_slot = impl->resolve(vertex, SlotKind::Buffer);
-  Slot* index_slot = impl->resolve(index, SlotKind::Buffer);
+  Slot* pipeline_slot = impl->resolve(pipeline.raw, SlotKind::Pipeline);
+  Slot* vertex_slot = impl->resolve(vertex.raw, SlotKind::Buffer);
+  Slot* index_slot = impl->resolve(index.raw, SlotKind::Buffer);
   if (!pipeline_slot || !vertex_slot || !index_slot) {
     return;
   }
   wgpuRenderPassEncoderSetPipeline(pass, pipeline_slot->pipeline);
   for (uint8_t group = 0; group < 2; ++group) {
-    if (groups[group] == 0) {
+    if (!groups[group]) {
       continue;
     }
-    Slot* group_slot = impl->resolve(groups[group], SlotKind::Group);
+    Slot* group_slot = impl->resolve(groups[group].raw, SlotKind::Group);
     if (!group_slot) {
       return;
     }
@@ -691,7 +691,31 @@ void WebGPUDevice::shutdown() {
     impl_->instance = nullptr;
   }
   impl_->surface_format = WGPUTextureFormat_Undefined;
+  impl_->cmd_active = false;
+  impl_->cmd.pass_open = false;
+  impl_->cmd.broken = false;
   impl_->phase = Impl::Phase::Idle;
+}
+
+RDeviceState WebGPUDevice::state() const {
+  switch (impl_->phase) {
+  case Impl::Phase::Idle:
+    return RDeviceState::Idle;
+  case Impl::Phase::AdapterRequested:
+  case Impl::Phase::DeviceRequested:
+    return RDeviceState::Pending;
+  case Impl::Phase::Ready:
+    return RDeviceState::Ready;
+  case Impl::Phase::Failed:
+    return RDeviceState::Failed;
+  }
+  return RDeviceState::Failed;
+}
+
+void WebGPUDevice::tick() {
+  if (impl_->instance != nullptr) {
+    wgpuInstanceProcessEvents(impl_->instance);
+  }
 }
 
 RErr WebGPUDevice::init(void* sdl_window) {
@@ -710,6 +734,7 @@ RErr WebGPUDevice::init(void* sdl_window) {
 
   impl_->instance = wgpuCreateInstance(nullptr);
   if (!impl_->instance) {
+    impl_->phase = Impl::Phase::Failed;
     return RErr::OOM;
   }
   WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvas_source =
@@ -719,6 +744,7 @@ RErr WebGPUDevice::init(void* sdl_window) {
   surface_desc.nextInChain = &canvas_source.chain;
   impl_->surface = wgpuInstanceCreateSurface(impl_->instance, &surface_desc);
   if (!impl_->surface) {
+    impl_->phase = Impl::Phase::Failed;
     return RErr::OOM;
   }
 
@@ -751,13 +777,13 @@ RErr WebGPUDevice::resize(uint32_t w, uint32_t h) {
   return RErr::Ok;
 }
 
-RHandle WebGPUDevice::create_buffer(const RBufferDesc& desc) {
+RBufferHandle WebGPUDevice::create_buffer(const RBufferDesc& desc) {
   if (!impl_->device || desc.size == 0) {
-    return 0;
+    return {};
   }
   const WGPUBufferUsage usage = buffer_usage_for(desc.use);
   if (usage == WGPUBufferUsage_None) {
-    return 0;
+    return {};
   }
   WGPUBufferDescriptor buffer_desc{};
   buffer_desc.label = {"triggle_buffer", WGPU_STRLEN};
@@ -766,30 +792,30 @@ RHandle WebGPUDevice::create_buffer(const RBufferDesc& desc) {
   buffer_desc.mappedAtCreation = false;
   WGPUBuffer buffer = wgpuDeviceCreateBuffer(impl_->device, &buffer_desc);
   if (!buffer) {
-    return 0;
+    return {};
   }
-  const RHandle handle = impl_->alloc_slot(SlotKind::Buffer);
-  Slot* slot = impl_->resolve(handle, SlotKind::Buffer);
+  const RBufferHandle handle{impl_->alloc_slot(SlotKind::Buffer)};
+  Slot* slot = impl_->resolve(handle.raw, SlotKind::Buffer);
   if (!slot) {
     wgpuBufferRelease(buffer);
-    return 0;
+    return {};
   }
   slot->buffer = buffer;
   slot->buffer_size = buffer_desc.size;
   return handle;
 }
 
-RHandle WebGPUDevice::create_texture(const RTextureDesc&) {
-  return 0;
+RTextureHandle WebGPUDevice::create_texture(const RTextureDesc&) {
+  return {};
 }
 
-RHandle WebGPUDevice::create_sampler(const RSamplerDesc&) {
-  return 0;
+RSamplerHandle WebGPUDevice::create_sampler(const RSamplerDesc&) {
+  return {};
 }
 
-RHandle WebGPUDevice::create_shader(const RShaderBlob& blob, const RShaderLayout& layout) {
+RShaderHandle WebGPUDevice::create_shader(const RShaderBlob& blob, const RShaderLayout& layout) {
   if (!impl_->device || !blob.wgsl || blob.wgsl_size == 0 || !blob.vs_entry || !blob.fs_entry) {
-    return 0;
+    return {};
   }
   const std::string source(reinterpret_cast<const char*>(blob.wgsl), blob.wgsl_size);
   WGPUShaderSourceWGSL wgsl_source = WGPU_SHADER_SOURCE_WGSL_INIT;
@@ -799,13 +825,13 @@ RHandle WebGPUDevice::create_shader(const RShaderBlob& blob, const RShaderLayout
   module_desc.nextInChain = &wgsl_source.chain;
   WGPUShaderModule module = wgpuDeviceCreateShaderModule(impl_->device, &module_desc);
   if (!module) {
-    return 0;
+    return {};
   }
-  const RHandle handle = impl_->alloc_slot(SlotKind::Shader);
-  Slot* slot = impl_->resolve(handle, SlotKind::Shader);
+  const RShaderHandle handle{impl_->alloc_slot(SlotKind::Shader)};
+  Slot* slot = impl_->resolve(handle.raw, SlotKind::Shader);
   if (!slot) {
     wgpuShaderModuleRelease(module);
-    return 0;
+    return {};
   }
   slot->shader = module;
   slot->vs_entry = blob.vs_entry;
@@ -814,20 +840,20 @@ RHandle WebGPUDevice::create_shader(const RShaderBlob& blob, const RShaderLayout
   return handle;
 }
 
-RHandle WebGPUDevice::create_pipeline(const RPipelineDesc& desc) {
+RPipelineHandle WebGPUDevice::create_pipeline(const RPipelineDesc& desc) {
   if (!impl_->device || impl_->surface_format == WGPUTextureFormat_Undefined) {
-    return 0;
+    return {};
   }
-  Slot* shader_slot = impl_->resolve(desc.shader, SlotKind::Shader);
+  Slot* shader_slot = impl_->resolve(desc.shader.raw, SlotKind::Shader);
   if (!shader_slot || desc.attr_count == 0 || desc.attr_count > 8 || desc.stride == 0) {
-    return 0;
+    return {};
   }
   WGPUVertexAttribute attributes[8];
   size_t offset = 0;
   for (uint8_t i = 0; i < desc.attr_count; ++i) {
     WGPUVertexFormat format = WGPUVertexFormat_Float32;
     if (!vertex_format_for(desc.attrs[i].fmt, format)) {
-      return 0;
+      return {};
     }
     attributes[i].format = format;
     attributes[i].offset = offset;
@@ -835,10 +861,10 @@ RHandle WebGPUDevice::create_pipeline(const RPipelineDesc& desc) {
     offset += vertex_format_size(desc.attrs[i].fmt);
   }
   if (offset != desc.stride) {
-    return 0;
+    return {};
   }
   if (!impl_->ensure_group_layout(0)) {
-    return 0;
+    return {};
   }
 
   WGPUVertexBufferLayout buffer_layout{};
@@ -874,7 +900,7 @@ RHandle WebGPUDevice::create_pipeline(const RPipelineDesc& desc) {
   pipeline_layout_desc.bindGroupLayouts = &impl_->group_layouts[0];
   WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(impl_->device, &pipeline_layout_desc);
   if (!pipeline_layout) {
-    return 0;
+    return {};
   }
   WGPURenderPipelineDescriptor pipeline_desc{};
   pipeline_desc.label = {"triggle_pipeline", WGPU_STRLEN};
@@ -886,25 +912,25 @@ RHandle WebGPUDevice::create_pipeline(const RPipelineDesc& desc) {
   WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(impl_->device, &pipeline_desc);
   wgpuPipelineLayoutRelease(pipeline_layout);
   if (!pipeline) {
-    return 0;
+    return {};
   }
-  const RHandle handle = impl_->alloc_slot(SlotKind::Pipeline);
-  Slot* slot = impl_->resolve(handle, SlotKind::Pipeline);
+  const RPipelineHandle handle{impl_->alloc_slot(SlotKind::Pipeline)};
+  Slot* slot = impl_->resolve(handle.raw, SlotKind::Pipeline);
   if (!slot) {
     wgpuRenderPipelineRelease(pipeline);
-    return 0;
+    return {};
   }
   slot->pipeline = pipeline;
   return handle;
 }
 
-RHandle WebGPUDevice::create_group(uint8_t group, RHandle* res, size_t n) {
+RGroupHandle WebGPUDevice::create_group(uint8_t group, const RGroupResource* res, size_t n) {
   if (!impl_->device || group >= 2 || !res || n != 1) {
-    return 0;
+    return {};
   }
-  Slot* buffer_slot = impl_->resolve(res[0], SlotKind::Buffer);
+  Slot* buffer_slot = impl_->resolve(res[0].raw, SlotKind::Buffer);
   if (!buffer_slot || !impl_->ensure_group_layout(group)) {
-    return 0;
+    return {};
   }
   WGPUBindGroupEntry entry{};
   entry.binding = 0;
@@ -918,20 +944,20 @@ RHandle WebGPUDevice::create_group(uint8_t group, RHandle* res, size_t n) {
   group_desc.entries = &entry;
   WGPUBindGroup bind_group = wgpuDeviceCreateBindGroup(impl_->device, &group_desc);
   if (!bind_group) {
-    return 0;
+    return {};
   }
-  const RHandle handle = impl_->alloc_slot(SlotKind::Group);
-  Slot* slot = impl_->resolve(handle, SlotKind::Group);
+  const RGroupHandle handle{impl_->alloc_slot(SlotKind::Group)};
+  Slot* slot = impl_->resolve(handle.raw, SlotKind::Group);
   if (!slot) {
     wgpuBindGroupRelease(bind_group);
-    return 0;
+    return {};
   }
   slot->group = bind_group;
   return handle;
 }
 
-RErr WebGPUDevice::upload_buffer(RHandle dst, size_t off, const void* data, size_t size) {
-  Slot* slot = impl_->resolve(dst, SlotKind::Buffer);
+RErr WebGPUDevice::upload_buffer(RBufferHandle dst, size_t off, const void* data, size_t size) {
+  Slot* slot = impl_->resolve(dst.raw, SlotKind::Buffer);
   if (!slot || !data) {
     return RErr::BadHandle;
   }
@@ -953,13 +979,13 @@ RErr WebGPUDevice::upload_buffer(RHandle dst, size_t off, const void* data, size
   return RErr::Ok;
 }
 
-RErr WebGPUDevice::upload_texture(RHandle, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t, const void*) {
+RErr WebGPUDevice::upload_texture(RTextureHandle, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t, const void*) {
   return RErr::BadState;
 }
 
-RErr WebGPUDevice::destroy(RHandle handle) {
-  const uint32_t index = handle & HANDLE_INDEX_MASK;
-  const uint16_t generation = static_cast<uint16_t>(handle >> 16u);
+RErr WebGPUDevice::destroy(RResourceHandle handle) {
+  const uint32_t index = handle.raw & HANDLE_INDEX_MASK;
+  const uint16_t generation = static_cast<uint16_t>(handle.raw >> 16u);
   if (index == 0 || index > impl_->slots.size()) {
     return RErr::BadHandle;
   }
@@ -1003,7 +1029,7 @@ RErr WebGPUDevice::destroy(RHandle handle) {
 }
 
 Cmd* WebGPUDevice::acquire_cmd() {
-  if (impl_->phase != Impl::Phase::Ready) {
+  if (impl_->phase != Impl::Phase::Ready || impl_->cmd_active) {
     return nullptr;
   }
   if (impl_->cmd.texture) {
@@ -1011,25 +1037,25 @@ Cmd* WebGPUDevice::acquire_cmd() {
     impl_->cmd.texture = nullptr;
   }
   impl_->cmd_active = true;
-  impl_->cmd.pipeline = 0;
-  impl_->cmd.groups[0] = 0;
-  impl_->cmd.groups[1] = 0;
-  impl_->cmd.vertex = 0;
-  impl_->cmd.index = 0;
+  impl_->cmd.pipeline = {};
+  impl_->cmd.groups[0] = {};
+  impl_->cmd.groups[1] = {};
+  impl_->cmd.vertex = {};
+  impl_->cmd.index = {};
   impl_->cmd.broken = false;
   impl_->cmd.pass_open = false;
   return &impl_->cmd;
 }
 
-bool WebGPUDevice::acquire_swapchain(RHandle* out) {
+bool WebGPUDevice::acquire_swapchain(RTextureHandle* out) {
   if (!out) {
     return false;
   }
-  *out = 0;
+  *out = {};
   if (impl_->phase != Impl::Phase::Ready || !impl_->cmd_active || impl_->zero_size) {
     return false;
   }
-  *out = SWAPCHAIN_SENTINEL;
+  *out = RTextureHandle{SWAPCHAIN_SENTINEL};
   return true;
 }
 
@@ -1129,15 +1155,41 @@ RErr WebGPUDevice::submit(Cmd* cmd) {
   return RErr::Ok;
 }
 
-RErr WebGPUDevice::present() {
-  // No native present on the web: the browser presents when the callback returns.
+RErr WebGPUDevice::cancel(Cmd* cmd) {
+  if (cmd != &impl_->cmd || !impl_->cmd_active) {
+    return RErr::BadState;
+  }
+  if (impl_->cmd.pass) {
+    if (impl_->cmd.pass_open) {
+      wgpuRenderPassEncoderEnd(impl_->cmd.pass);
+    }
+    wgpuRenderPassEncoderRelease(impl_->cmd.pass);
+    impl_->cmd.pass = nullptr;
+  }
+  if (impl_->cmd.encoder) {
+    wgpuCommandEncoderRelease(impl_->cmd.encoder);
+    impl_->cmd.encoder = nullptr;
+  }
+  if (impl_->cmd.view) {
+    wgpuTextureViewRelease(impl_->cmd.view);
+    impl_->cmd.view = nullptr;
+  }
+  if (impl_->cmd.texture) {
+    wgpuTextureRelease(impl_->cmd.texture);
+    impl_->cmd.texture = nullptr;
+  }
+  impl_->cmd.pipeline = {};
+  impl_->cmd.groups[0] = {};
+  impl_->cmd.groups[1] = {};
+  impl_->cmd.vertex = {};
+  impl_->cmd.index = {};
+  impl_->cmd.pass_open = false;
+  impl_->cmd.broken = false;
+  impl_->cmd_active = false;
   return RErr::Ok;
 }
 
-bool WebGPUDevice::is_ready() const {
-  return impl_->phase == Impl::Phase::Ready;
-}
-
-bool WebGPUDevice::is_failed() const {
-  return impl_->phase == Impl::Phase::Failed;
+RErr WebGPUDevice::present() {
+  // No native present on the web: the browser presents when the callback returns.
+  return RErr::Ok;
 }

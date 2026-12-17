@@ -13,11 +13,14 @@ namespace rhi::vulkan {
 // in the backend; a retired slot remains unavailable until reclaim(handle).
 class HandleTracker {
 public:
-  RHandle allocate();
-  RErr validate(RHandle handle) const;
-  int get_index(RHandle handle) const;
-  RErr retire(RHandle handle);
-  RErr reclaim(RHandle handle);
+  uint32_t allocate_raw();
+  template <typename Tag> RHandle<Tag> allocate() {
+    return RHandle<Tag>{allocate_raw()};
+  }
+  RErr validate(RResourceHandle handle) const;
+  int get_index(RResourceHandle handle) const;
+  RErr retire(RResourceHandle handle);
+  RErr reclaim(RResourceHandle handle);
 
 private:
   enum class SlotState : uint8_t { Free, Active, Pending, Retired };
@@ -33,7 +36,7 @@ private:
   std::vector<uint16_t> free_indices_;
 };
 
-inline RHandle HandleTracker::allocate() {
+inline uint32_t HandleTracker::allocate_raw() {
   while (true) {
     if (free_indices_.empty()) {
       if (slots_.size() >= INDEX_COUNT) {
@@ -55,52 +58,52 @@ inline RHandle HandleTracker::allocate() {
 
     slot.generation = static_cast<uint16_t>(generation);
     slot.state = SlotState::Active;
-    return (static_cast<RHandle>(generation) << 16u) | static_cast<RHandle>(index);
+    return (generation << 16u) | static_cast<uint32_t>(index);
   }
 }
 
-inline RErr HandleTracker::validate(RHandle handle) const {
-  if (handle == 0) {
+inline RErr HandleTracker::validate(RResourceHandle handle) const {
+  if (!handle) {
     return RErr::BadHandle;
   }
-  const uint16_t index = static_cast<uint16_t>(handle & INDEX_MASK);
+  const uint16_t index = static_cast<uint16_t>(handle.raw & INDEX_MASK);
   if (static_cast<size_t>(index) >= slots_.size()) {
     return RErr::BadHandle;
   }
   const Slot& slot = slots_[index];
-  const uint16_t generation = static_cast<uint16_t>(handle >> 16u);
+  const uint16_t generation = static_cast<uint16_t>(handle.raw >> 16u);
   if (slot.state != SlotState::Active || slot.generation != generation) {
     return RErr::BadHandle;
   }
   return RErr::Ok;
 }
 
-inline int HandleTracker::get_index(RHandle handle) const {
+inline int HandleTracker::get_index(RResourceHandle handle) const {
   if (validate(handle) != RErr::Ok) {
     return -1;
   }
-  return static_cast<int>(handle & INDEX_MASK);
+  return static_cast<int>(handle.raw & INDEX_MASK);
 }
 
-inline RErr HandleTracker::retire(RHandle handle) {
+inline RErr HandleTracker::retire(RResourceHandle handle) {
   if (validate(handle) != RErr::Ok) {
     return RErr::BadHandle;
   }
-  const uint16_t index = static_cast<uint16_t>(handle & INDEX_MASK);
+  const uint16_t index = static_cast<uint16_t>(handle.raw & INDEX_MASK);
   slots_[index].state = SlotState::Pending;
   return RErr::Ok;
 }
 
-inline RErr HandleTracker::reclaim(RHandle handle) {
-  if (handle == 0) {
+inline RErr HandleTracker::reclaim(RResourceHandle handle) {
+  if (!handle) {
     return RErr::BadHandle;
   }
-  const uint16_t index = static_cast<uint16_t>(handle & INDEX_MASK);
-  if (static_cast<size_t>(index) >= slots_.size() || (handle >> 16u) == 0) {
+  const uint16_t index = static_cast<uint16_t>(handle.raw & INDEX_MASK);
+  if (static_cast<size_t>(index) >= slots_.size() || (handle.raw >> 16u) == 0) {
     return RErr::BadHandle;
   }
   Slot& slot = slots_[index];
-  const uint16_t generation = static_cast<uint16_t>(handle >> 16u);
+  const uint16_t generation = static_cast<uint16_t>(handle.raw >> 16u);
   if (slot.state != SlotState::Pending || slot.generation != generation) {
     return RErr::BadHandle;
   }
@@ -115,23 +118,23 @@ class CmdBindingState {
 public:
   explicit CmdBindingState(const HandleTracker& handles);
 
-  RErr bind_pipeline(RHandle pipeline);
-  RErr bind_group(uint8_t group, RHandle handle);
-  RErr bind_vertex(RHandle vertex);
-  RErr bind_index(RHandle index);
+  RErr bind_pipeline(RPipelineHandle pipeline);
+  RErr bind_group(uint8_t group, RGroupHandle handle);
+  RErr bind_vertex(RBufferHandle vertex);
+  RErr bind_index(RBufferHandle index);
   RErr validate_draw();
   void reset();
 
-  RHandle pipeline() const {
+  RPipelineHandle pipeline() const {
     return pipeline_;
   }
-  const std::array<RHandle, 2>& groups() const {
+  const std::array<RGroupHandle, 2>& groups() const {
     return groups_;
   }
-  RHandle vertex() const {
+  RBufferHandle vertex() const {
     return vertex_;
   }
-  RHandle index() const {
+  RBufferHandle index() const {
     return index_;
   }
   RErr error() const {
@@ -142,16 +145,16 @@ private:
   RErr fail(RErr error);
 
   const HandleTracker& handles_;
-  RHandle pipeline_ = 0;
-  std::array<RHandle, 2> groups_{};
-  RHandle vertex_ = 0;
-  RHandle index_ = 0;
+  RPipelineHandle pipeline_{};
+  std::array<RGroupHandle, 2> groups_{};
+  RBufferHandle vertex_{};
+  RBufferHandle index_{};
   RErr error_ = RErr::Ok;
 };
 
 inline CmdBindingState::CmdBindingState(const HandleTracker& handles) : handles_(handles) {}
 
-inline RErr CmdBindingState::bind_pipeline(RHandle pipeline) {
+inline RErr CmdBindingState::bind_pipeline(RPipelineHandle pipeline) {
   if (error_ != RErr::Ok) {
     return error_;
   }
@@ -159,11 +162,11 @@ inline RErr CmdBindingState::bind_pipeline(RHandle pipeline) {
     return fail(RErr::BadHandle);
   }
   pipeline_ = pipeline;
-  groups_.fill(0);
+  groups_.fill({});
   return RErr::Ok;
 }
 
-inline RErr CmdBindingState::bind_group(uint8_t group, RHandle handle) {
+inline RErr CmdBindingState::bind_group(uint8_t group, RGroupHandle handle) {
   if (error_ != RErr::Ok) {
     return error_;
   }
@@ -177,7 +180,7 @@ inline RErr CmdBindingState::bind_group(uint8_t group, RHandle handle) {
   return RErr::Ok;
 }
 
-inline RErr CmdBindingState::bind_vertex(RHandle vertex) {
+inline RErr CmdBindingState::bind_vertex(RBufferHandle vertex) {
   if (error_ != RErr::Ok) {
     return error_;
   }
@@ -188,7 +191,7 @@ inline RErr CmdBindingState::bind_vertex(RHandle vertex) {
   return RErr::Ok;
 }
 
-inline RErr CmdBindingState::bind_index(RHandle index) {
+inline RErr CmdBindingState::bind_index(RBufferHandle index) {
   if (error_ != RErr::Ok) {
     return error_;
   }
@@ -203,22 +206,22 @@ inline RErr CmdBindingState::validate_draw() {
   if (error_ != RErr::Ok) {
     return error_;
   }
-  if (pipeline_ == 0 || groups_[0] == 0 || vertex_ == 0 || index_ == 0) {
+  if (!pipeline_ || !groups_[0] || !vertex_ || !index_) {
     return fail(RErr::BadState);
   }
   if (handles_.validate(pipeline_) != RErr::Ok || handles_.validate(groups_[0]) != RErr::Ok ||
     handles_.validate(vertex_) != RErr::Ok || handles_.validate(index_) != RErr::Ok ||
-    (groups_[1] != 0 && handles_.validate(groups_[1]) != RErr::Ok)) {
+    (groups_[1] && handles_.validate(groups_[1]) != RErr::Ok)) {
     return fail(RErr::BadHandle);
   }
   return RErr::Ok;
 }
 
 inline void CmdBindingState::reset() {
-  pipeline_ = 0;
-  groups_.fill(0);
-  vertex_ = 0;
-  index_ = 0;
+  pipeline_ = {};
+  groups_.fill({});
+  vertex_ = {};
+  index_ = {};
   error_ = RErr::Ok;
 }
 

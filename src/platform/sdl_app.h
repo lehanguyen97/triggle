@@ -45,16 +45,17 @@ protected:
   // Creates the platform window plus any platform prerequisites (native:
   // the Vulkan loader). Logs its own failures and returns nullptr then.
   virtual SDL_Window* make_window() = 0;
-  // Completes init after the device comes up: native creates the renderer
-  // immediately; web defers until the browser device settles.
-  virtual bool after_device_init() = 0;
   // Result reported when the frame limit is reached before the app finished
   // on its own (native: failure while the capture plan is incomplete).
   virtual SDL_AppResult frame_limit_result();
-  // Backend readiness. Returning a result short-circuits the frame: web spins
-  // while the browser device is pending, aborts on failure, and performs the
-  // deferred renderer creation plus the JS resize pump here.
-  virtual std::optional<SDL_AppResult> device_settled();
+  // Called when device.state() reports RDeviceState::Failed (web: publish JS error).
+  virtual void on_device_failed() {}
+  // Called once per rendered frame right before window-size checks (web: poll JS resize).
+  virtual void before_frame() {}
+  // Fixed-step simulation hook invoked at 60 Hz from iterate().
+  virtual void step_simulation(double fixed_dt) {
+    (void)fixed_dt;
+  }
   // Native verifies the just-submitted frame against the capture plan.
   virtual bool after_submit() {
     return true;
@@ -92,6 +93,10 @@ private:
   bool video_initialized = false;
   bool device_init_attempted = false;
   bool device_initialized = false;
+  bool has_last_tick = false;
+  uint64_t last_tick_ns = 0;
+  double sim_accumulator = 0.0;
+  double render_accumulator = 0.0;
 };
 
 namespace sdl_app {

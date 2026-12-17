@@ -4,6 +4,13 @@
 
 #include <string>
 
+namespace {
+constexpr double FIXED_DT = 1.0 / 60.0;
+constexpr double MAX_DT = 0.1;
+constexpr double RENDER_PACE_TOLERANCE = 0.001;
+constexpr double NS_TO_SECONDS = 1e-9;
+} // namespace
+
 // Shared SdlApp method bodies: the backend-agnostic frame gate, resize flow,
 // event handling, and acquire/submit/present sequence. Platform forks live in
 // the seams implemented by sdl_app_native.cpp and sdl_app_web.cpp.
@@ -33,17 +40,72 @@ bool SdlApp::initialize(int argc, char* argv[]) {
     return false;
   }
   device_initialized = true;
-  return after_device_init();
+  if (device.state() == RDeviceState::Ready) {
+    return create_renderer();
+  }
+  return true;
 }
 
 SDL_AppResult SdlApp::iterate() {
+  device.tick();
+
   if (options.frame_limit && frame_iterations >= *options.frame_limit) {
     return frame_limit_result();
   }
-  ++frame_iterations;
-  if (const std::optional<SDL_AppResult> settled = device_settled()) {
-    return *settled;
+
+  switch (device.state()) {
+  case RDeviceState::Failed:
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s failed to initialize", device_tag);
+    on_device_failed();
+    return SDL_APP_FAILURE;
+  case RDeviceState::Idle:
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s is not initialized", device_tag);
+    return SDL_APP_FAILURE;
+  case RDeviceState::Pending:
+    return SDL_APP_CONTINUE;
+  case RDeviceState::Ready:
+    break;
   }
+
+  if (!renderer_created && !create_renderer()) {
+    return SDL_APP_FAILURE;
+  }
+
+  const uint64_t now_ns = SDL_GetTicksNS();
+  const bool first_tick = !has_last_tick;
+  double dt = 0.0;
+  if (!first_tick && now_ns >= last_tick_ns) {
+    dt = static_cast<double>(now_ns - last_tick_ns) * NS_TO_SECONDS;
+    if (dt > MAX_DT) {
+      dt = MAX_DT;
+    }
+  }
+  has_last_tick = true;
+  last_tick_ns = now_ns;
+
+  sim_accumulator += dt;
+  while (sim_accumulator >= FIXED_DT) {
+    step_simulation(FIXED_DT);
+    sim_accumulator -= FIXED_DT;
+  }
+
+  if (options.max_fps > 0.0 && !first_tick) {
+    const double min_frame = 1.0 / options.max_fps;
+    render_accumulator += dt;
+    if (render_accumulator < min_frame - RENDER_PACE_TOLERANCE) {
+      return SDL_APP_CONTINUE;
+    }
+    render_accumulator -= min_frame;
+    if (render_accumulator < 0.0) {
+      render_accumulator = 0.0;
+    }
+    if (render_accumulator > min_frame) {
+      render_accumulator = min_frame;
+    }
+  }
+
+  ++frame_iterations;
+  before_frame();
 
   int width = 0;
   int height = 0;
@@ -102,6 +164,11 @@ void SdlApp::shutdown() {
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
     video_initialized = false;
   }
+  renderer_created = false;
+  has_last_tick = false;
+  last_tick_ns = 0;
+  sim_accumulator = 0.0;
+  render_accumulator = 0.0;
 }
 
 bool SdlApp::create_renderer() {
@@ -157,8 +224,11 @@ SdlApp::FrameResult SdlApp::render_frame() {
     return FrameResult::Failed;
   }
 
-  RHandle swapchain = 0;
+  RTextureHandle swapchain{};
   if (!device.acquire_swapchain(&swapchain)) {
+    if (!log_device_rerr("::cancel", device.cancel(cmd))) {
+      return FrameResult::Failed;
+    }
     int width = 0;
     int height = 0;
     if (!get_pixel_size(width, height)) {
@@ -186,8 +256,4 @@ SdlApp::FrameResult SdlApp::render_frame() {
 
 SDL_AppResult SdlApp::frame_limit_result() {
   return SDL_APP_SUCCESS;
-}
-
-std::optional<SDL_AppResult> SdlApp::device_settled() {
-  return std::nullopt;
 }

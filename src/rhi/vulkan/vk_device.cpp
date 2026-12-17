@@ -135,7 +135,7 @@ struct VulkanDevice::Impl {
   enum class ResourceKind : uint8_t { Buffer, Shader, Pipeline, Group };
 
   struct NativeResource {
-    RHandle handle{0};
+    RResourceHandle handle{};
     ResourceKind kind{ResourceKind::Buffer};
     VkBuffer buffer{VK_NULL_HANDLE};
     VmaAllocation allocation{VK_NULL_HANDLE};
@@ -145,7 +145,7 @@ struct VulkanDevice::Impl {
   };
 
   struct BufferSlot {
-    RHandle handle{0};
+    RBufferHandle handle{};
     VkBuffer buffer{VK_NULL_HANDLE};
     VmaAllocation allocation{VK_NULL_HANDLE};
     VkDeviceSize allocation_size{0};
@@ -157,7 +157,7 @@ struct VulkanDevice::Impl {
   };
 
   struct ShaderSlot {
-    RHandle handle{0};
+    RShaderHandle handle{};
     VkShaderModule module{VK_NULL_HANDLE};
     std::string vertex_entry;
     std::string fragment_entry;
@@ -165,16 +165,16 @@ struct VulkanDevice::Impl {
   };
 
   struct PipelineSlot {
-    RHandle handle{0};
+    RPipelineHandle handle{};
     VkPipeline pipeline{VK_NULL_HANDLE};
     VkFormat format{VK_FORMAT_UNDEFINED};
-    RHandle shader{0};
+    RShaderHandle shader{};
   };
 
   struct GroupSlot {
-    RHandle handle{0};
+    RGroupHandle handle{};
     VkDescriptorSet descriptor_set{VK_NULL_HANDLE};
-    RHandle uniform_buffer{0};
+    RBufferHandle uniform_buffer{};
   };
 
   struct UploadResources {
@@ -198,10 +198,10 @@ struct VulkanDevice::Impl {
     explicit VulkanCmd(Impl& impl) : impl_(impl), bindings_(impl.handles_) {}
 
     void begin_render_pass(const RPassDesc& pass) override;
-    void bind_pipeline(RHandle pipeline) override;
-    void bind_group(uint8_t group, RHandle handle) override;
-    void bind_vertex(RHandle vertex) override;
-    void bind_index(RHandle index) override;
+    void bind_pipeline(RPipelineHandle pipeline) override;
+    void bind_group(uint8_t group, RGroupHandle handle) override;
+    void bind_vertex(RBufferHandle vertex) override;
+    void bind_index(RBufferHandle index) override;
     void push_vertex_uniform(uint8_t slot, const void* data, size_t size) override;
     void push_fragment_uniform(uint8_t slot, const void* data, size_t size) override;
     void draw_indexed(uint32_t base, uint32_t count, uint32_t instances) override;
@@ -222,18 +222,22 @@ struct VulkanDevice::Impl {
   Impl();
   ~Impl() = default;
 
+  RDeviceState state() const {
+    return device_state_;
+  }
   RErr init(void* sdl_window);
   void shutdown();
   RErr resize(uint32_t width, uint32_t height);
-  RHandle create_buffer(const RBufferDesc& desc);
-  RHandle create_shader(const RShaderBlob& blob, const RShaderLayout& layout);
-  RHandle create_pipeline(const RPipelineDesc& desc);
-  RHandle create_group(uint8_t group, RHandle* res, size_t n);
-  RErr upload_buffer(RHandle dst, size_t off, const void* data, size_t size);
-  RErr destroy(RHandle handle);
+  RBufferHandle create_buffer(const RBufferDesc& desc);
+  RShaderHandle create_shader(const RShaderBlob& blob, const RShaderLayout& layout);
+  RPipelineHandle create_pipeline(const RPipelineDesc& desc);
+  RGroupHandle create_group(uint8_t group, const RGroupResource* res, size_t n);
+  RErr upload_buffer(RBufferHandle dst, size_t off, const void* data, size_t size);
+  RErr destroy(RResourceHandle handle);
   ::Cmd* acquire_cmd();
-  bool acquire_swapchain(RHandle* out);
+  bool acquire_swapchain(RTextureHandle* out);
   RErr submit(::Cmd* cmd);
+  RErr cancel(::Cmd* cmd);
   RErr present();
 
   RErr state_error() const;
@@ -248,9 +252,10 @@ struct VulkanDevice::Impl {
   RErr recreate_upload_fence();
 
   template <typename Slot>
-  RErr validate_slot(RHandle handle, ResourceKind kind, const std::vector<Slot>& slots, const Slot*& out) const;
+  RErr validate_slot(RResourceHandle handle, ResourceKind kind, const std::vector<Slot>& slots, const Slot*& out) const;
 
-  template <typename Slot> RErr validate_slot(RHandle handle, ResourceKind kind, std::vector<Slot>& slots, Slot*& out);
+  template <typename Slot>
+  RErr validate_slot(RResourceHandle handle, ResourceKind kind, std::vector<Slot>& slots, Slot*& out);
 
   template <typename Slot> bool ensure_slot(std::vector<Slot>& slots, size_t index);
 
@@ -284,11 +289,12 @@ struct VulkanDevice::Impl {
   UploadResources upload_;
   std::array<Frame, rhi::vulkan::MAX_FRAMES_IN_FLIGHT> frames_;
 
+  RDeviceState device_state_{RDeviceState::Idle};
   Phase phase_{Phase::Idle};
   uint32_t current_frame_{0};
   uint32_t last_submitted_frame_{INVALID_FRAME_INDEX};
   uint32_t submitted_image_index_{INVALID_IMAGE_INDEX};
-  RHandle acquired_handle_{0};
+  RTextureHandle acquired_handle_{};
   uint16_t swapchain_generation_{1};
   RErr pending_error_{RErr::Ok};
   bool swapchain_recreate_pending_{false};
@@ -319,8 +325,8 @@ void VulkanDevice::Impl::VulkanCmd::begin_render_pass(const RPassDesc& pass) {
   if (error_ != RErr::Ok) {
     return;
   }
-  if (!impl_.is_active(this) || impl_.phase_ != Phase::SwapchainAcquired || pass.depth != 0 ||
-    (pass.color != 0 && pass.color != impl_.acquired_handle_) || !impl_.swapchain_.has_current_image() ||
+  if (!impl_.is_active(this) || impl_.phase_ != Phase::SwapchainAcquired || pass.depth ||
+    (pass.color && pass.color != impl_.acquired_handle_) || !impl_.swapchain_.has_current_image() ||
     (pass.load_c != RLoad::Clear && pass.load_c != RLoad::Load && pass.load_c != RLoad::DontCare) ||
     (pass.load_d != RLoad::Clear && pass.load_d != RLoad::Load && pass.load_d != RLoad::DontCare) ||
     (pass.store_c != RStore::Store && pass.store_c != RStore::Discard) ||
@@ -401,7 +407,7 @@ void VulkanDevice::Impl::VulkanCmd::begin_render_pass(const RPassDesc& pass) {
   impl_.phase_ = Phase::PassActive;
 }
 
-void VulkanDevice::Impl::VulkanCmd::bind_pipeline(RHandle handle) {
+void VulkanDevice::Impl::VulkanCmd::bind_pipeline(RPipelineHandle handle) {
   if (require_pass() != RErr::Ok) {
     return;
   }
@@ -422,7 +428,7 @@ void VulkanDevice::Impl::VulkanCmd::bind_pipeline(RHandle handle) {
   vkCmdBindPipeline(impl_.frames_[impl_.current_frame_].buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, slot->pipeline);
 }
 
-void VulkanDevice::Impl::VulkanCmd::bind_group(uint8_t group, RHandle handle) {
+void VulkanDevice::Impl::VulkanCmd::bind_group(uint8_t group, RGroupHandle handle) {
   if (require_pass() != RErr::Ok) {
     return;
   }
@@ -444,7 +450,7 @@ void VulkanDevice::Impl::VulkanCmd::bind_group(uint8_t group, RHandle handle) {
     impl_.pipeline_layout_, 0, 1, &slot->descriptor_set, 0, nullptr);
 }
 
-void VulkanDevice::Impl::VulkanCmd::bind_vertex(RHandle handle) {
+void VulkanDevice::Impl::VulkanCmd::bind_vertex(RBufferHandle handle) {
   if (require_pass() != RErr::Ok) {
     return;
   }
@@ -465,7 +471,7 @@ void VulkanDevice::Impl::VulkanCmd::bind_vertex(RHandle handle) {
   vkCmdBindVertexBuffers(impl_.frames_[impl_.current_frame_].buffer, 0, 1, &slot->buffer, &vertex_offset);
 }
 
-void VulkanDevice::Impl::VulkanCmd::bind_index(RHandle handle) {
+void VulkanDevice::Impl::VulkanCmd::bind_index(RBufferHandle handle) {
   if (require_pass() != RErr::Ok) {
     return;
   }
@@ -598,15 +604,15 @@ void VulkanDevice::Impl::increment_swapchain_generation() {
 }
 
 template <typename Slot>
-RErr VulkanDevice::Impl::validate_slot(RHandle handle, ResourceKind kind, const std::vector<Slot>& slots,
+RErr VulkanDevice::Impl::validate_slot(RResourceHandle handle, ResourceKind kind, const std::vector<Slot>& slots,
   const Slot*& out) const {
   (void)kind;
   out = nullptr;
   if (handles_.validate(handle) != RErr::Ok) {
     return RErr::BadHandle;
   }
-  const size_t index = static_cast<size_t>(handle & 0xffffu);
-  if (index >= slots.size() || slots[index].handle != handle) {
+  const size_t index = static_cast<size_t>(handle.raw & 0xffffu);
+  if (index >= slots.size() || slots[index].handle.raw != handle.raw) {
     return RErr::BadHandle;
   }
   out = &slots[index];
@@ -614,7 +620,8 @@ RErr VulkanDevice::Impl::validate_slot(RHandle handle, ResourceKind kind, const 
 }
 
 template <typename Slot>
-RErr VulkanDevice::Impl::validate_slot(RHandle handle, ResourceKind kind, std::vector<Slot>& slots, Slot*& out) {
+RErr VulkanDevice::Impl::validate_slot(RResourceHandle handle, ResourceKind kind, std::vector<Slot>& slots,
+  Slot*& out) {
   const Slot* const_slot = nullptr;
   const RErr result = validate_slot(handle, kind, static_cast<const std::vector<Slot>&>(slots), const_slot);
   out = const_cast<Slot*>(const_slot);
@@ -730,40 +737,40 @@ RErr VulkanDevice::Impl::wait_and_drain_frame(uint32_t frame_index) {
 
 void VulkanDevice::Impl::drain_live_resources() {
   for (BufferSlot& slot : buffers_) {
-    if (slot.handle == 0) {
+    if (!slot.handle) {
       continue;
     }
-    const RHandle handle = slot.handle;
+    const RBufferHandle handle = slot.handle;
     NativeResource resource = take_buffer(slot);
     if (handles_.retire(handle) == RErr::Ok) {
       destroy_native(resource);
     }
   }
   for (ShaderSlot& slot : shaders_) {
-    if (slot.handle == 0) {
+    if (!slot.handle) {
       continue;
     }
-    const RHandle handle = slot.handle;
+    const RShaderHandle handle = slot.handle;
     NativeResource resource = take_shader(slot);
     if (handles_.retire(handle) == RErr::Ok) {
       destroy_native(resource);
     }
   }
   for (PipelineSlot& slot : pipelines_) {
-    if (slot.handle == 0) {
+    if (!slot.handle) {
       continue;
     }
-    const RHandle handle = slot.handle;
+    const RPipelineHandle handle = slot.handle;
     NativeResource resource = take_pipeline(slot);
     if (handles_.retire(handle) == RErr::Ok) {
       destroy_native(resource);
     }
   }
   for (GroupSlot& slot : groups_) {
-    if (slot.handle == 0) {
+    if (!slot.handle) {
       continue;
     }
-    const RHandle handle = slot.handle;
+    const RGroupHandle handle = slot.handle;
     NativeResource resource = take_group(slot);
     if (handles_.retire(handle) == RErr::Ok) {
       destroy_native(resource);
@@ -960,6 +967,7 @@ RErr VulkanDevice::Impl::init(void* sdl_window) {
   RErr result = context_.init(static_cast<SDL_Window*>(sdl_window));
   if (result != RErr::Ok) {
     shutdown();
+    device_state_ = RDeviceState::Failed;
     return result;
   }
   result = create_fixed_descriptor_resources();
@@ -974,20 +982,24 @@ RErr VulkanDevice::Impl::init(void* sdl_window) {
   }
   if (result != RErr::Ok) {
     shutdown();
+    device_state_ = RDeviceState::Failed;
     return result;
   }
   swapchain_generation_ = 1;
   pending_error_ = RErr::Ok;
+  device_state_ = RDeviceState::Ready;
   return RErr::Ok;
 }
 
 void VulkanDevice::Impl::shutdown() {
   if (shutdown_complete_) {
+    device_state_ = RDeviceState::Idle;
     return;
   }
   shutdown_started_ = true;
+  device_state_ = RDeviceState::Idle;
   phase_ = Phase::Idle;
-  acquired_handle_ = 0;
+  acquired_handle_ = {};
   submitted_image_index_ = INVALID_IMAGE_INDEX;
 
   if (context_.device != VK_NULL_HANDLE && !context_.is_lost()) {
@@ -1072,7 +1084,7 @@ RErr VulkanDevice::Impl::resize(uint32_t width, uint32_t height) {
     if (result == RErr::Ok) {
       pending_error_ = RErr::Ok;
       swapchain_recreate_pending_ = false;
-      acquired_handle_ = 0;
+      acquired_handle_ = {};
       increment_swapchain_generation();
     } else {
       pending_error_ = result;
@@ -1091,20 +1103,20 @@ RErr VulkanDevice::Impl::resize(uint32_t width, uint32_t height) {
 
   pending_error_ = RErr::Ok;
   swapchain_recreate_pending_ = false;
-  acquired_handle_ = 0;
+  acquired_handle_ = {};
   submitted_image_index_ = INVALID_IMAGE_INDEX;
   increment_swapchain_generation();
   return RErr::Ok;
 }
 
-RHandle VulkanDevice::Impl::create_buffer(const RBufferDesc& desc) {
+RBufferHandle VulkanDevice::Impl::create_buffer(const RBufferDesc& desc) {
   if (state_error() != RErr::Ok || desc.size == 0 || desc.size > std::numeric_limits<VkDeviceSize>::max() ||
     (desc.use != RUse::Vertex && desc.use != RUse::Index && desc.use != RUse::Uniform)) {
-    return 0;
+    return {};
   }
   const VkDeviceSize allocation_size = align_up(static_cast<VkDeviceSize>(desc.size), BUFFER_COPY_ALIGNMENT);
   if (allocation_size == 0) {
-    return 0;
+    return {};
   }
 
   VkBufferUsageFlags usage =
@@ -1142,20 +1154,20 @@ RHandle VulkanDevice::Impl::create_buffer(const RBufferDesc& desc) {
     vmaCreateBuffer(context_.allocator, &buffer_info, &allocation_info, &buffer, &allocation, &mapped_info);
   if (result != VK_SUCCESS) {
     (void)map_vk_result(context_, result);
-    return 0;
+    return {};
   }
 
-  const RHandle handle = handles_.allocate();
-  if (handle == 0) {
+  const RBufferHandle handle = handles_.allocate<RBufferTag>();
+  if (!handle) {
     vmaDestroyBuffer(context_.allocator, buffer, allocation);
-    return 0;
+    return {};
   }
-  const size_t index = static_cast<size_t>(handle & 0xffffu);
+  const size_t index = static_cast<size_t>(handle.raw & 0xffffu);
   if (!ensure_slot(buffers_, index)) {
     vmaDestroyBuffer(context_.allocator, buffer, allocation);
     (void)handles_.retire(handle);
     (void)handles_.reclaim(handle);
-    return 0;
+    return {};
   }
 
   BufferSlot& slot = buffers_[index];
@@ -1175,11 +1187,11 @@ RHandle VulkanDevice::Impl::create_buffer(const RBufferDesc& desc) {
   return handle;
 }
 
-RHandle VulkanDevice::Impl::create_shader(const RShaderBlob& blob, const RShaderLayout& layout) {
+RShaderHandle VulkanDevice::Impl::create_shader(const RShaderBlob& blob, const RShaderLayout& layout) {
   if (state_error() != RErr::Ok || blob.vs_entry == nullptr || blob.fs_entry == nullptr || blob.vs_entry[0] == '\0' ||
     blob.fs_entry[0] == '\0' || layout.groups[0].slot_count != 0 || layout.groups[1].slot_count != 0 ||
     !validate_combined_spv(blob)) {
-    return 0;
+    return {};
   }
 
   std::string vertex_entry;
@@ -1188,7 +1200,7 @@ RHandle VulkanDevice::Impl::create_shader(const RShaderBlob& blob, const RShader
     vertex_entry.assign(blob.vs_entry);
     fragment_entry.assign(blob.fs_entry);
   } catch (const std::bad_alloc&) {
-    return 0;
+    return {};
   }
 
   VkShaderModuleCreateInfo module_info{
@@ -1202,19 +1214,19 @@ RHandle VulkanDevice::Impl::create_shader(const RShaderBlob& blob, const RShader
   const VkResult result = vkCreateShaderModule(context_.device, &module_info, nullptr, &module);
   if (result != VK_SUCCESS) {
     (void)map_vk_result(context_, result);
-    return 0;
+    return {};
   }
-  const RHandle handle = handles_.allocate();
-  if (handle == 0) {
+  const RShaderHandle handle = handles_.allocate<RShaderTag>();
+  if (!handle) {
     vkDestroyShaderModule(context_.device, module, nullptr);
-    return 0;
+    return {};
   }
-  const size_t index = static_cast<size_t>(handle & 0xffffu);
+  const size_t index = static_cast<size_t>(handle.raw & 0xffffu);
   if (!ensure_slot(shaders_, index)) {
     vkDestroyShaderModule(context_.device, module, nullptr);
     (void)handles_.retire(handle);
     (void)handles_.reclaim(handle);
-    return 0;
+    return {};
   }
   ShaderSlot& slot = shaders_[index];
   slot.handle = handle;
@@ -1225,25 +1237,25 @@ RHandle VulkanDevice::Impl::create_shader(const RShaderBlob& blob, const RShader
   return handle;
 }
 
-RHandle VulkanDevice::Impl::create_pipeline(const RPipelineDesc& desc) {
+RPipelineHandle VulkanDevice::Impl::create_pipeline(const RPipelineDesc& desc) {
   if (state_error() != RErr::Ok || desc.attr_count == 0 ||
     desc.attr_count > sizeof(desc.attrs) / sizeof(desc.attrs[0]) || desc.stride == 0 || desc.depth_test ||
     desc.depth_write || desc.blend || desc.cull > 2) {
-    return 0;
+    return {};
   }
   const VkFormat color_format = swapchain_.format();
   if (color_format == VK_FORMAT_UNDEFINED) {
-    return 0;
+    return {};
   }
   ShaderSlot* shader = nullptr;
   if (validate_slot(desc.shader, ResourceKind::Shader, shaders_, shader) != RErr::Ok) {
-    return 0;
+    return {};
   }
 
   VkFormatProperties format_properties{};
   vkGetPhysicalDeviceFormatProperties(context_.physical_device, color_format, &format_properties);
   if ((format_properties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) == 0) {
-    return 0;
+    return {};
   }
 
   constexpr std::array<VkFormat, 4> attribute_formats{{
@@ -1258,11 +1270,11 @@ RHandle VulkanDevice::Impl::create_pipeline(const RPipelineDesc& desc) {
   for (uint32_t index = 0; index < desc.attr_count; ++index) {
     const RVertexAttr& attr = desc.attrs[index];
     if (attr.slot >= attributes.size() || attr.fmt >= attribute_formats.size() || used_locations[attr.slot]) {
-      return 0;
+      return {};
     }
     const uint32_t attribute_size = (static_cast<uint32_t>(attr.fmt) + 1u) * sizeof(float);
     if (packed_offset > std::numeric_limits<uint32_t>::max() - attribute_size) {
-      return 0;
+      return {};
     }
     used_locations[attr.slot] = true;
     attributes[index] = {
@@ -1274,7 +1286,7 @@ RHandle VulkanDevice::Impl::create_pipeline(const RPipelineDesc& desc) {
     packed_offset += attribute_size;
   }
   if (desc.stride < packed_offset) {
-    return 0;
+    return {};
   }
 
   VkVertexInputBindingDescription binding{
@@ -1419,19 +1431,19 @@ RHandle VulkanDevice::Impl::create_pipeline(const RPipelineDesc& desc) {
     vkCreateGraphicsPipelines(context_.device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline);
   if (result != VK_SUCCESS) {
     (void)map_vk_result(context_, result);
-    return 0;
+    return {};
   }
-  const RHandle handle = handles_.allocate();
-  if (handle == 0) {
+  const RPipelineHandle handle = handles_.allocate<RPipelineTag>();
+  if (!handle) {
     vkDestroyPipeline(context_.device, pipeline, nullptr);
-    return 0;
+    return {};
   }
-  const size_t index = static_cast<size_t>(handle & 0xffffu);
+  const size_t index = static_cast<size_t>(handle.raw & 0xffffu);
   if (!ensure_slot(pipelines_, index)) {
     vkDestroyPipeline(context_.device, pipeline, nullptr);
     (void)handles_.retire(handle);
     (void)handles_.reclaim(handle);
-    return 0;
+    return {};
   }
   PipelineSlot& slot = pipelines_[index];
   slot.handle = handle;
@@ -1441,13 +1453,14 @@ RHandle VulkanDevice::Impl::create_pipeline(const RPipelineDesc& desc) {
   return handle;
 }
 
-RHandle VulkanDevice::Impl::create_group(uint8_t group, RHandle* res, size_t n) {
+RGroupHandle VulkanDevice::Impl::create_group(uint8_t group, const RGroupResource* res, size_t n) {
   if (state_error() != RErr::Ok || group != 0 || res == nullptr || n != 1 || descriptor_pool_ == VK_NULL_HANDLE) {
-    return 0;
+    return {};
   }
   BufferSlot* buffer = nullptr;
-  if (validate_slot(res[0], ResourceKind::Buffer, buffers_, buffer) != RErr::Ok || buffer->use != RUse::Uniform) {
-    return 0;
+  if (validate_slot(RResourceHandle(res[0].raw), ResourceKind::Buffer, buffers_, buffer) != RErr::Ok ||
+    buffer->use != RUse::Uniform) {
+    return {};
   }
 
   VkDescriptorSetAllocateInfo allocate_info{
@@ -1461,7 +1474,7 @@ RHandle VulkanDevice::Impl::create_group(uint8_t group, RHandle* res, size_t n) 
   VkResult result = vkAllocateDescriptorSets(context_.device, &allocate_info, &descriptor_set);
   if (result != VK_SUCCESS) {
     (void)map_vk_result(context_, result);
-    return 0;
+    return {};
   }
   const VkDescriptorBufferInfo buffer_info{
     .buffer = buffer->buffer,
@@ -1482,22 +1495,22 @@ RHandle VulkanDevice::Impl::create_group(uint8_t group, RHandle* res, size_t n) 
   };
   vkUpdateDescriptorSets(context_.device, 1, &write, 0, nullptr);
 
-  const RHandle handle = handles_.allocate();
-  if (handle == 0) {
+  const RGroupHandle handle = handles_.allocate<RGroupTag>();
+  if (!handle) {
     (void)vkFreeDescriptorSets(context_.device, descriptor_pool_, 1, &descriptor_set);
-    return 0;
+    return {};
   }
-  const size_t index = static_cast<size_t>(handle & 0xffffu);
+  const size_t index = static_cast<size_t>(handle.raw & 0xffffu);
   if (!ensure_slot(groups_, index)) {
     (void)vkFreeDescriptorSets(context_.device, descriptor_pool_, 1, &descriptor_set);
     (void)handles_.retire(handle);
     (void)handles_.reclaim(handle);
-    return 0;
+    return {};
   }
   GroupSlot& slot = groups_[index];
   slot.handle = handle;
   slot.descriptor_set = descriptor_set;
-  slot.uniform_buffer = res[0];
+  slot.uniform_buffer = RBufferHandle{res[0].raw};
   return handle;
 }
 
@@ -1726,7 +1739,7 @@ RErr VulkanDevice::Impl::upload_device_local(BufferSlot& dst, size_t off, const 
   return upload_result;
 }
 
-RErr VulkanDevice::Impl::upload_buffer(RHandle handle, size_t off, const void* data, size_t size) {
+RErr VulkanDevice::Impl::upload_buffer(RBufferHandle handle, size_t off, const void* data, size_t size) {
   BufferSlot* slot = nullptr;
   const RErr handle_result = validate_slot(handle, ResourceKind::Buffer, buffers_, slot);
   if (handle_result != RErr::Ok) {
@@ -2028,7 +2041,7 @@ RErr VulkanDevice::Impl::readback_swapchain(VulkanSwapchainReadback& readback, b
   return RErr::Ok;
 }
 
-RErr VulkanDevice::Impl::destroy(RHandle handle) {
+RErr VulkanDevice::Impl::destroy(RResourceHandle handle) {
   BufferSlot* buffer = nullptr;
   if (validate_slot(handle, ResourceKind::Buffer, buffers_, buffer) == RErr::Ok) {
     if (state_error() != RErr::Ok) {
@@ -2092,33 +2105,29 @@ RErr VulkanDevice::Impl::destroy(RHandle handle) {
   return &commands_[current_frame_];
 }
 
-bool VulkanDevice::Impl::acquire_swapchain(RHandle* out) {
+bool VulkanDevice::Impl::acquire_swapchain(RTextureHandle* out) {
   if (out == nullptr) {
     return false;
   }
-  *out = 0;
+  *out = {};
   if (phase_ != Phase::CmdAcquired || !is_active(&commands_[current_frame_])) {
     return false;
   }
   if (swapchain_recreate_pending_) {
-    phase_ = Phase::Idle;
     return false;
   }
   if (state_error() != RErr::Ok) {
-    phase_ = Phase::Idle;
     return false;
   }
   Frame& frame = frames_[current_frame_];
   const RErr wait_result = wait_and_drain_frame(current_frame_);
   if (wait_result != RErr::Ok) {
-    phase_ = Phase::Idle;
     return false;
   }
 
   const rhi::vulkan::SwapchainAcquireResult acquire_result = swapchain_.acquire(frame.acquire_semaphore);
   if (acquire_result == rhi::vulkan::SwapchainAcquireResult::OutOfDate ||
     acquire_result == rhi::vulkan::SwapchainAcquireResult::Suspended) {
-    phase_ = Phase::Idle;
     if (acquire_result == rhi::vulkan::SwapchainAcquireResult::OutOfDate) {
       swapchain_recreate_pending_ = true;
     }
@@ -2126,7 +2135,6 @@ bool VulkanDevice::Impl::acquire_swapchain(RHandle* out) {
   }
   if (acquire_result == rhi::vulkan::SwapchainAcquireResult::Fatal) {
     pending_error_ = context_.is_lost() ? RErr::DeviceLost : RErr::BadState;
-    phase_ = Phase::Idle;
     return false;
   }
 
@@ -2134,7 +2142,6 @@ bool VulkanDevice::Impl::acquire_swapchain(RHandle* out) {
   if (reset_result != VK_SUCCESS) {
     pending_error_ = map_vk_result(context_, reset_result);
     frame.acquire_semaphore_dirty = true;
-    phase_ = Phase::Idle;
     return false;
   }
   const VkCommandBufferBeginInfo begin_info{
@@ -2147,24 +2154,50 @@ bool VulkanDevice::Impl::acquire_swapchain(RHandle* out) {
   if (begin_result != VK_SUCCESS) {
     pending_error_ = map_vk_result(context_, begin_result);
     frame.acquire_semaphore_dirty = true;
-    phase_ = Phase::Idle;
     return false;
   }
 
   if (!swapchain_.has_current_image() || swapchain_.current_image_index() > 0xffffu) {
     pending_error_ = RErr::BadState;
     frame.acquire_semaphore_dirty = true;
-    phase_ = Phase::Idle;
     return false;
   }
-  acquired_handle_ =
-    (static_cast<RHandle>(swapchain_generation_) << 16u) | static_cast<RHandle>(swapchain_.current_image_index());
+  acquired_handle_ = RTextureHandle{
+    (static_cast<uint32_t>(swapchain_generation_) << 16u) | swapchain_.current_image_index(),
+  };
   *out = acquired_handle_;
   if (acquire_result == rhi::vulkan::SwapchainAcquireResult::Suboptimal) {
     swapchain_recreate_pending_ = true;
   }
   phase_ = Phase::SwapchainAcquired;
   return true;
+}
+
+RErr VulkanDevice::Impl::cancel(::Cmd* command) {
+  const bool command_active = phase_ == Phase::CmdAcquired || phase_ == Phase::SwapchainAcquired ||
+    phase_ == Phase::PassActive || phase_ == Phase::PassEnded;
+  if (!command_active || command == nullptr || !is_active(static_cast<const VulkanCmd*>(command))) {
+    return RErr::BadState;
+  }
+
+  Frame& frame = frames_[current_frame_];
+  if (phase_ != Phase::CmdAcquired) {
+    if (context_.device != VK_NULL_HANDLE && !context_.is_lost() && frame.buffer != VK_NULL_HANDLE) {
+      const VkResult reset_result = vkResetCommandBuffer(frame.buffer, 0);
+      if (reset_result != VK_SUCCESS) {
+        pending_error_ = map_vk_result(context_, reset_result);
+      }
+    }
+    // Canceling after acquiring a swapchain image leaves its semaphore signaled
+    // and the image unpresented; require swapchain recreation before the next draw.
+    frame.acquire_semaphore_dirty = true;
+    swapchain_recreate_pending_ = true;
+  }
+
+  reset_cmd(commands_[current_frame_]);
+  acquired_handle_ = {};
+  phase_ = Phase::Idle;
+  return RErr::Ok;
 }
 
 RErr VulkanDevice::Impl::submit(::Cmd* command) {
@@ -2324,6 +2357,10 @@ void VulkanDevice::shutdown() {
   }
 }
 
+RDeviceState VulkanDevice::state() const {
+  return impl_->state();
+}
+
 RErr VulkanDevice::init(void* sdl_window) {
   return impl_->init(sdl_window);
 }
@@ -2332,39 +2369,39 @@ RErr VulkanDevice::resize(uint32_t w, uint32_t h) {
   return impl_->resize(w, h);
 }
 
-RHandle VulkanDevice::create_buffer(const RBufferDesc& desc) {
+RBufferHandle VulkanDevice::create_buffer(const RBufferDesc& desc) {
   return impl_->create_buffer(desc);
 }
 
-RHandle VulkanDevice::create_texture(const RTextureDesc&) {
-  return 0;
+RTextureHandle VulkanDevice::create_texture(const RTextureDesc&) {
+  return {};
 }
 
-RHandle VulkanDevice::create_sampler(const RSamplerDesc&) {
-  return 0;
+RSamplerHandle VulkanDevice::create_sampler(const RSamplerDesc&) {
+  return {};
 }
 
-RHandle VulkanDevice::create_shader(const RShaderBlob& blob, const RShaderLayout& layout) {
+RShaderHandle VulkanDevice::create_shader(const RShaderBlob& blob, const RShaderLayout& layout) {
   return impl_->create_shader(blob, layout);
 }
 
-RHandle VulkanDevice::create_pipeline(const RPipelineDesc& desc) {
+RPipelineHandle VulkanDevice::create_pipeline(const RPipelineDesc& desc) {
   return impl_->create_pipeline(desc);
 }
 
-RHandle VulkanDevice::create_group(uint8_t group, RHandle* res, size_t n) {
+RGroupHandle VulkanDevice::create_group(uint8_t group, const RGroupResource* res, size_t n) {
   return impl_->create_group(group, res, n);
 }
 
-RErr VulkanDevice::upload_buffer(RHandle dst, size_t off, const void* data, size_t size) {
+RErr VulkanDevice::upload_buffer(RBufferHandle dst, size_t off, const void* data, size_t size) {
   return impl_->upload_buffer(dst, off, data, size);
 }
 
-RErr VulkanDevice::upload_texture(RHandle, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t, const void*) {
+RErr VulkanDevice::upload_texture(RTextureHandle, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t, const void*) {
   return RErr::BadState;
 }
 
-RErr VulkanDevice::destroy(RHandle handle) {
+RErr VulkanDevice::destroy(RResourceHandle handle) {
   return impl_->destroy(handle);
 }
 
@@ -2372,7 +2409,7 @@ Cmd* VulkanDevice::acquire_cmd() {
   return impl_->acquire_cmd();
 }
 
-bool VulkanDevice::acquire_swapchain(RHandle* out) {
+bool VulkanDevice::acquire_swapchain(RTextureHandle* out) {
   return impl_->acquire_swapchain(out);
 }
 
@@ -2380,10 +2417,14 @@ RErr VulkanDevice::submit(Cmd* cmd) {
   return impl_->submit(cmd);
 }
 
+RErr VulkanDevice::cancel(Cmd* cmd) {
+  return impl_->cancel(cmd);
+}
+
 RErr VulkanDevice::present() {
   return impl_->present();
 }
 
-int VulkanDevice::get_index(RHandle) {
+int VulkanDevice::get_index(RResourceHandle) {
   return -1;
 }

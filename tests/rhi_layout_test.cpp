@@ -73,8 +73,8 @@ TEST(rhi_layout_test, rhi_layout) {
   EXPECT_EQ(quad_shader::QUAD_LAYOUT.groups[0].slot_count, 0);
   EXPECT_EQ(quad_shader::QUAD_LAYOUT.groups[1].slot_count, 0);
 
-  const RPipelineDesc desc = make_quad_pipeline_desc(123);
-  EXPECT_EQ(desc.shader, 123);
+  const RPipelineDesc desc = make_quad_pipeline_desc(RShaderHandle{123});
+  EXPECT_EQ(desc.shader, RShaderHandle{123});
   EXPECT_EQ(desc.stride, 40);
   EXPECT_EQ(desc.attr_count, 3);
   EXPECT_EQ(desc.attrs[0].slot, 0);

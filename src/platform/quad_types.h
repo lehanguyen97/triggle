@@ -68,7 +68,7 @@ static_assert(sizeof(QuadGlobalUniform) == quad_shader::QUAD_GLOBAL_UBO_SIZE);
 static_assert(alignof(QuadGlobalUniform) == 16);
 static_assert(alignof(QuadGlobalUniform) == quad_shader::QUAD_GLOBAL_UBO_ALIGNMENT);
 
-inline RPipelineDesc make_quad_pipeline_desc(RHandle shader) {
+inline RPipelineDesc make_quad_pipeline_desc(RShaderHandle shader) {
   RPipelineDesc desc{};
   desc.shader = shader;
   desc.stride = static_cast<uint32_t>(PNC_VERTEX_STRIDE);

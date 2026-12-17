@@ -1,6 +1,10 @@
 #include "platform/app_options.h"
 
+#include <cctype>
+#include <cerrno>
 #include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -8,6 +12,20 @@
 #include <vector>
 
 namespace {
+
+bool parse_positive_double(const char* value, double& out) {
+  if (value == nullptr || value[0] == '\0' || std::isspace(static_cast<unsigned char>(value[0])) != 0) {
+    return false;
+  }
+  char* end = nullptr;
+  errno = 0;
+  const double parsed = std::strtod(value, &end);
+  if (errno != 0 || end != value + std::strlen(value) || !std::isfinite(parsed) || parsed <= 0.0) {
+    return false;
+  }
+  out = parsed;
+  return true;
+}
 
 #ifndef __EMSCRIPTEN__
 bool parse_test_size(const char* value, TestSize& size) {
@@ -67,6 +85,18 @@ bool parse_app_options(int argc, char* argv[], AppOptions& options, std::string&
         return false;
       }
       options.frame_limit = parsed;
+    } else if (std::strcmp(argv[index], "--max-fps") == 0) {
+      if (index + 1 >= argc) {
+        error = "--max-fps requires a positive number";
+        return false;
+      }
+      const char* value = argv[++index];
+      double parsed = 0.0;
+      if (!parse_positive_double(value, parsed)) {
+        error = "Invalid --max-fps value: " + std::string(value);
+        return false;
+      }
+      options.max_fps = parsed;
 #ifndef __EMSCRIPTEN__
     } else if (std::strcmp(argv[index], "--test-capture") == 0) {
       if (index + 1 >= argc) {

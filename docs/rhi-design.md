@@ -10,7 +10,28 @@ new GPU capabilities (wireframe, float target, compute, cube, bindless).
 
 ```cpp
 // src/rhi/rhi.h
-using RHandle = uint32_t;               // 0 = null; upper 16 bits = generation
+template <typename Tag> struct RHandle {
+  uint32_t raw = 0;
+  explicit constexpr operator bool() const { return raw != 0; }
+  constexpr bool operator==(const RHandle&) const = default;
+};
+struct RBufferTag {};
+struct RTextureTag {};
+struct RSamplerTag {};
+struct RShaderTag {};
+struct RPipelineTag {};
+struct RGroupTag {};
+// 0 = null; upper 16 bits = generation, lower 16 bits = index
+using RBufferHandle = RHandle<RBufferTag>;
+using RTextureHandle = RHandle<RTextureTag>;
+using RSamplerHandle = RHandle<RSamplerTag>;
+using RShaderHandle = RHandle<RShaderTag>;
+using RPipelineHandle = RHandle<RPipelineTag>;
+using RGroupHandle = RHandle<RGroupTag>;
+struct RGroupResource { /* implicitly constructible from RBufferHandle, RTextureHandle, RSamplerHandle */ uint32_t raw = 0; };
+struct RResourceHandle { /* implicitly constructible from any RHandle<Tag> */ uint32_t raw = 0; };
+
+enum class RDeviceState : uint8_t { Idle, Pending, Ready, Failed };
 enum class RUse : uint8_t { Vertex=1, Index=2, Uniform=4, Storage=8 }; // Storage reserved M4
 enum class RFmt : uint8_t { RGBA8_SRGB, RGBA8_UNORM, D32F, RGBA16F /*HDR deferred*/, BC7_SRGB /*deferred*/ };
 enum class RLoad : uint8_t { Clear, Load, DontCare };
@@ -28,7 +49,7 @@ struct RShaderBlob { const uint8_t* spv; size_t spv_size;   // Vulkan backend
                      const char* vs_entry; const char* fs_entry; };  // "main"
 struct RVertexAttr { uint8_t slot; uint8_t fmt; };  // fmt: 0=F32,1=F32x2,2=F32x3,3=F32x4
 struct RSamplerDesc { RFilter min, mag; RMip mip; RWrap wrap_u, wrap_v; uint8_t aniso; RCompare compare; };
-struct RPipelineDesc { RHandle shader; uint32_t stride; RVertexAttr attrs[8]; uint8_t attr_count;
+struct RPipelineDesc { RShaderHandle shader; uint32_t stride; RVertexAttr attrs[8]; uint8_t attr_count;
   bool depth_test; bool depth_write; uint8_t cull; /*0 none 1 front 2 back*/ bool blend; /*one premul preset v1*/
   bool double_sided; /*glTF prop, disables cull when true*/ };
 // Typed layout facts (Frieda-style sidecar, no runtime reflection).
@@ -38,7 +59,7 @@ enum class RSampler : uint8_t { Filtering=0, NonFiltering, Comparison, None /*sa
 struct RSlot { uint8_t dim; /*2=2D only in v1.1; Cube/Array deferred*/ RSample sample; RSampler sampler; };
 struct RGroupLayout { uint8_t slot_count; RSlot slots[4]; /*max 4 sampled slots v1.1*/ };
 struct RShaderLayout { RGroupLayout groups[2]; /*[0]=vertex/global, [1]=fragment/material*/ };
-struct RPassDesc { RHandle color; /*0=swapchain*/ RHandle depth; /*0=none*/
+struct RPassDesc { RTextureHandle color; /*null=swapchain*/ RTextureHandle depth; /*null=none*/
   RLoad load_c, load_d; RStore store_c, store_d; float clear_c[4]; float clear_d; };
 struct RClear { float c[4]; float d; };
 ```
@@ -62,35 +83,40 @@ Source discipline: `vec3` = 16B aligned (explicit padding),
 no implicit-derivative sampling after non-uniform `discard` (use explicit LOD),
 depth vs comparison sampling are distinct `RSample/RSampler` facts.
 
-## 2. Device interface (all `RErr` returns; `0` handle = failure)
+## 2. Device interface (all `RErr` returns; null handle = failure)
 
 ```cpp
 class Device {
  public:
+  virtual ~Device() = default;
+  virtual RDeviceState state() const = 0;                     // Idle/Pending/Ready/Failed
+  virtual void tick() {}                                      // pumps async backend events (WebGPU instance)
   virtual RErr init(void* sdl_window) = 0;                    // creates instance/device/swapchain
   virtual RErr resize(uint32_t w, uint32_t h) = 0;           // recreates targets; MAY stall
-  virtual RHandle create_buffer(const RBufferDesc&) = 0;
-  virtual RHandle create_texture(const RTextureDesc&) = 0;
-  virtual RHandle create_sampler(const RSamplerDesc&) = 0;
-  virtual RHandle create_shader(const RShaderBlob&, const RShaderLayout&) = 0; // explicit only; mismatch => 0
-  virtual RHandle create_pipeline(const RPipelineDesc&) = 0;  // immutable; cache in core
-  virtual RHandle create_group(uint8_t group, RHandle* res, size_t n) = 0; // v1.1: 1:1 material, called directly per draw; no Slab type until M4
-  virtual RErr upload_buffer(RHandle dst, size_t off, const void*, size_t) = 0; // staging inside; absorbs 4B/256B pad
-  virtual RErr upload_texture(RHandle dst, uint8_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const void*) = 0; // per-level; row-pitch + sRGB handled inside; mips offline in v1.1
-  virtual RErr destroy(RHandle) = 0;                        // deferred to frame end
+  virtual RBufferHandle create_buffer(const RBufferDesc&) = 0;
+  virtual RTextureHandle create_texture(const RTextureDesc&) = 0;
+  virtual RSamplerHandle create_sampler(const RSamplerDesc&) = 0;
+  virtual RShaderHandle create_shader(const RShaderBlob&, const RShaderLayout&) = 0; // explicit only; mismatch => null
+  virtual RPipelineHandle create_pipeline(const RPipelineDesc&) = 0;  // immutable; cache in core
+  virtual RGroupHandle create_group(uint8_t group, const RGroupResource* res, size_t n) = 0; // v1.1: 1:1 material, called directly per draw; no Slab type until M4
+  virtual RErr upload_buffer(RBufferHandle dst, size_t off, const void*, size_t) = 0; // staging inside; absorbs 4B/256B pad
+  virtual RErr upload_texture(RTextureHandle dst, uint8_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t h, const void*) = 0; // per-level; row-pitch + sRGB handled inside; mips offline in v1.1
+  virtual RErr destroy(RResourceHandle) = 0;                 // deferred to frame end
   virtual class Cmd* acquire_cmd() = 0;                      // command buffer; nullptr on device-lost
-  virtual bool acquire_swapchain(RHandle* out) = 0;          // false => resize/hidden/0-size; skip frame, no error
+  virtual bool acquire_swapchain(RTextureHandle* out) = 0;   // false => resize/hidden/0-size; caller calls cancel(cmd), resize(), and skips frame
   virtual RErr submit(Cmd*) = 0;
-  virtual RErr present() = 0;                               // browser presents on return; no fence-wait while materialized
-  virtual int get_index(RHandle) { return -1; }               // bindless stub until M4
+  virtual RErr cancel(Cmd*) = 0;                             // aborts an acquired Cmd without submitting/presenting
+  virtual RErr present() = 0;                                // browser presents on return; no fence-wait while materialized
+  virtual int get_index(RResourceHandle) { return -1; }      // bindless stub until M4
 };
 class Cmd {
  public:
-  virtual void begin_render_pass(const RPassDesc&) = 0;       // generic; no fixed shadow/main order
-  virtual void bind_pipeline(RHandle) = 0;      // resets current groups (sokol parity)
-  virtual void bind_group(uint8_t group, RHandle) = 0;
-  virtual void bind_vertex(RHandle) = 0;
-  virtual void bind_index(RHandle) = 0;
+  virtual ~Cmd() = default;
+  virtual void begin_render_pass(const RPassDesc&) = 0;      // generic; no fixed shadow/main order
+  virtual void bind_pipeline(RPipelineHandle) = 0;           // resets current groups (sokol parity)
+  virtual void bind_group(uint8_t group, RGroupHandle) = 0;
+  virtual void bind_vertex(RBufferHandle) = 0;
+  virtual void bind_index(RBufferHandle) = 0;
   virtual void push_vertex_uniform(uint8_t slot, const void*, size_t) = 0;   // <=128B total; Vulkan=push-const/UBO, WebGPU=uniform page
   virtual void push_fragment_uniform(uint8_t slot, const void*, size_t) = 0; // slot 0..3 SDL parity, v1.1 uses slot 0
   virtual void draw_indexed(uint32_t base, uint32_t count, uint32_t inst=1) = 0;
@@ -99,7 +125,7 @@ class Cmd {
 ```
 
 State machine (violations return `BadState` in debug, ignored in release):
-`acquire_cmd → acquire_swapchain → begin_render_pass → {bind_pipeline→bind_group*→bind_vertex/bind_index→push*→draw_indexed}* → end_pass → submit → present`.
+`acquire_cmd → acquire_swapchain → begin_render_pass → {bind_pipeline→bind_group*→bind_vertex/bind_index→push*→draw_indexed}* → end_pass → submit → present` (or `cancel(cmd)` at any point after `acquire_cmd` before `submit`).
 `bind_pipeline SHALL` reset current groups. `draw_indexed SHALL` use last bound
 pipeline + groups + buffers. Any number of passes per frame in any order;
 v1.1 game uses `shadow depth-only` then `main color+depth`.
@@ -109,7 +135,7 @@ v1.1 game uses `shadow depth-only` then `main color+depth`.
 Replace the 2-call sequence with:
 
 ```cpp
-struct PassNode { RPassDesc desc; RHandle reads[4]; RHandle writes[2]; };
+struct PassNode { RPassDesc desc; RTextureHandle reads[4]; RTextureHandle writes[2]; };
 // v1.1: nodes = {{shadow},{main}} executed in order.
 // later: FrameGraph::compile(nodes) -> topo-sort by reads/writes, cull
 //   unreferenced, alias transient targets, then execute. Backends unchanged.
@@ -150,4 +176,4 @@ silent downgrade.
   frame end (deletion queue). Debug builds run Vulkan validation
   (`VK_LAYER_KHRONOS_validation` + sync validation) and `Dawn` wire errors to stderr.
 - `acquire_swapchain` returning `false` means resize/out-of-date: caller `SHALL` call
-  `resize()` and skip the frame. Present `SHALL` tolerate `suboptimal`.
+  `cancel(cmd)`, `resize()`, and skip the frame. Present `SHALL` tolerate `suboptimal`.

@@ -16,6 +16,7 @@ struct TestSize {
 // rejected as unknown options and these fields stay at defaults.
 struct AppOptions {
   std::optional<uint64_t> frame_limit;
+  double max_fps = 0.0; // 0 disables pacing (runs at display/rAF rate)
   bool test_capture = false;
   std::string test_stem;
   std::optional<TestSize> test_size;

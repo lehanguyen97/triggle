@@ -109,7 +109,7 @@ protected:
       return false;
     }
 
-    RHandle group_resources[] = {global_uniform_buffer_};
+    RGroupResource group_resources[] = {global_uniform_buffer_};
     global_group_ = device_->create_group(quad_shader::QUAD_GLOBAL_SET, group_resources, 1);
     if (!global_group_) {
       ADD_FAILURE() << "create_group(global) failed";
@@ -131,12 +131,12 @@ protected:
     return true;
   }
 
-  void destroy_handle(RHandle& handle, const char* name) {
+  template <typename Tag> void destroy_handle(RHandle<Tag>& handle, const char* name) {
     if (!handle) {
       return;
     }
-    const RHandle destroyed = handle;
-    handle = 0;
+    const RHandle<Tag> destroyed = handle;
+    handle = {};
     EXPECT_EQ(device_->destroy(destroyed), RErr::Ok) << name;
   }
 
@@ -147,15 +147,16 @@ protected:
       return FrameResult::Failed;
     }
 
-    RHandle swapchain = 0;
+    RTextureHandle swapchain{};
     if (!device_->acquire_swapchain(&swapchain)) {
+      (void)device_->cancel(command);
       ADD_FAILURE() << "acquire_swapchain failed";
       return FrameResult::Failed;
     }
 
     RPassDesc pass{};
     pass.color = swapchain;
-    pass.depth = 0;
+    pass.depth = {};
     pass.load_c = RLoad::Clear;
     pass.load_d = RLoad::DontCare;
     pass.store_c = RStore::Store;
@@ -219,12 +220,12 @@ protected:
 
   std::unique_ptr<VulkanDevice> device_;
   SDL_Window* window_{nullptr};
-  RHandle vertex_buffer_{0};
-  RHandle index_buffer_{0};
-  RHandle global_uniform_buffer_{0};
-  RHandle global_group_{0};
-  RHandle shader_{0};
-  RHandle pipeline_{0};
+  RBufferHandle vertex_buffer_{};
+  RBufferHandle index_buffer_{};
+  RBufferHandle global_uniform_buffer_{};
+  RGroupHandle global_group_{};
+  RShaderHandle shader_{};
+  RPipelineHandle pipeline_{};
   bool video_initialized_{false};
   bool vulkan_loader_loaded_{false};
 };
@@ -254,9 +255,11 @@ TEST_F(VulkanResizeTest, renders_after_resize_sequence) {
   ASSERT_TRUE(resize_device(0, 0));
   Cmd* command = device_->acquire_cmd();
   ASSERT_NE(command, nullptr);
-  RHandle swapchain = 1;
+  RTextureHandle swapchain{1};
   EXPECT_FALSE(device_->acquire_swapchain(&swapchain));
-  EXPECT_EQ(swapchain, 0U);
+  EXPECT_EQ(swapchain, RTextureHandle{});
+  EXPECT_EQ(device_->cancel(command), RErr::Ok);
+  EXPECT_EQ(device_->cancel(command), RErr::BadState);
 
   ASSERT_TRUE(resize_device(WINDOW_WIDTH, WINDOW_HEIGHT));
   ASSERT_TRUE(render_and_validate(WINDOW_WIDTH, WINDOW_HEIGHT));

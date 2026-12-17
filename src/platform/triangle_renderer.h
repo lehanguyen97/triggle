@@ -16,15 +16,15 @@ public:
   // Destroys all created handles in reverse creation order; null-safe.
   void destroy(Device& device);
   // Encodes the color pass for `swapchain` into `cmd`: clear, bind, draw.
-  void record_frame(Cmd& cmd, RHandle swapchain) const;
+  void record_frame(Cmd& cmd, RTextureHandle swapchain) const;
 
 private:
-  void destroy_handle(Device& device, RHandle& handle, const char* name);
+  template <typename Tag> void destroy_handle(Device& device, RHandle<Tag>& handle, const char* name);
 
-  RHandle vertex_buffer = 0;
-  RHandle index_buffer = 0;
-  RHandle global_uniform_buffer = 0;
-  RHandle global_group = 0;
-  RHandle shader = 0;
-  RHandle pipeline = 0;
+  RBufferHandle vertex_buffer{};
+  RBufferHandle index_buffer{};
+  RBufferHandle global_uniform_buffer{};
+  RGroupHandle global_group{};
+  RShaderHandle shader{};
+  RPipelineHandle pipeline{};
 };

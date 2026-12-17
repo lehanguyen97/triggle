@@ -39,7 +39,7 @@ bool TriangleRenderer::create(Device& device, const RShaderBlob& shader_blob) {
     return false;
   }
 
-  RHandle group_resources[] = {global_uniform_buffer};
+  RGroupResource group_resources[] = {global_uniform_buffer};
   global_group = device.create_group(quad_shader::QUAD_GLOBAL_SET, group_resources, 1);
   if (!global_group) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "create_group(global) failed");
@@ -69,10 +69,10 @@ void TriangleRenderer::destroy(Device& device) {
   destroy_handle(device, global_uniform_buffer, "global uniform buffer");
 }
 
-void TriangleRenderer::record_frame(Cmd& cmd, RHandle swapchain) const {
+void TriangleRenderer::record_frame(Cmd& cmd, RTextureHandle swapchain) const {
   RPassDesc pass{};
   pass.color = swapchain;
-  pass.depth = 0;
+  pass.depth = {};
   pass.load_c = RLoad::Clear;
   pass.load_d = RLoad::DontCare;
   pass.store_c = RStore::Store;
@@ -92,12 +92,12 @@ void TriangleRenderer::record_frame(Cmd& cmd, RHandle swapchain) const {
   cmd.end_pass();
 }
 
-void TriangleRenderer::destroy_handle(Device& device, RHandle& handle, const char* name) {
+template <typename Tag> void TriangleRenderer::destroy_handle(Device& device, RHandle<Tag>& handle, const char* name) {
   if (!handle) {
     return;
   }
-  const RHandle destroyed = handle;
-  handle = 0;
+  const RHandle<Tag> destroyed = handle;
+  handle = {};
   if (!app_log::log_rerr(name, device.destroy(destroyed))) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to destroy %s", name);
   }

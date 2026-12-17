@@ -46,10 +46,6 @@ protected:
     return created;
   }
 
-  bool after_device_init() override {
-    return create_renderer();
-  }
-
   SDL_AppResult frame_limit_result() override {
     if (test_driver && !test_driver->done()) {
       SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "test capture plan did not complete within %llu frames",

@@ -41,7 +41,9 @@ protected:
     ASSERT_NE(window_, nullptr) << SDL_GetError();
 
     device_ = std::make_unique<VulkanDevice>();
+    EXPECT_EQ(device_->state(), RDeviceState::Idle);
     ASSERT_TRUE(expect_rerr("VulkanDevice::init", device_->init(window_)));
+    EXPECT_EQ(device_->state(), RDeviceState::Ready);
     ASSERT_TRUE(create_resources());
   }
 
@@ -98,7 +100,7 @@ protected:
       return false;
     }
 
-    RHandle group_resources[] = {global_uniform_buffer_};
+    RGroupResource group_resources[] = {global_uniform_buffer_};
     global_group_ = device_->create_group(quad_shader::QUAD_GLOBAL_SET, group_resources, 1);
     if (!global_group_) {
       ADD_FAILURE() << "create_group(global) failed";
@@ -120,12 +122,12 @@ protected:
     return true;
   }
 
-  void destroy_handle(RHandle& handle, const char* name) {
+  template <typename Tag> void destroy_handle(RHandle<Tag>& handle, const char* name) {
     if (!handle) {
       return;
     }
-    const RHandle destroyed = handle;
-    handle = 0;
+    const RHandle<Tag> destroyed = handle;
+    handle = {};
     EXPECT_EQ(device_->destroy(destroyed), RErr::Ok) << name;
   }
 
@@ -135,27 +137,77 @@ protected:
 
   std::unique_ptr<VulkanDevice> device_;
   SDL_Window* window_{nullptr};
-  RHandle vertex_buffer_{0};
-  RHandle index_buffer_{0};
-  RHandle global_uniform_buffer_{0};
-  RHandle global_group_{0};
-  RHandle shader_{0};
-  RHandle pipeline_{0};
+  RBufferHandle vertex_buffer_{};
+  RBufferHandle index_buffer_{};
+  RBufferHandle global_uniform_buffer_{};
+  RGroupHandle global_group_{};
+  RShaderHandle shader_{};
+  RPipelineHandle pipeline_{};
   bool video_initialized_{false};
   bool vulkan_loader_loaded_{false};
 };
+
+TEST(VulkanDeviceLifecycleTest, state_transitions_and_invalid_cancel) {
+  VulkanDevice device;
+  EXPECT_EQ(device.state(), RDeviceState::Idle);
+  EXPECT_EQ(device.cancel(nullptr), RErr::BadState);
+  EXPECT_NE(device.init(nullptr), RErr::Ok);
+  EXPECT_EQ(device.state(), RDeviceState::Failed);
+  device.shutdown();
+  EXPECT_EQ(device.state(), RDeviceState::Idle);
+}
+
+TEST_F(VulkanTriangleTest, cancel_after_acquire_cmd_allows_subsequent_submit) {
+  VulkanDevice* vulkan_device = device();
+  EXPECT_EQ(vulkan_device->state(), RDeviceState::Ready);
+
+  Cmd* canceled = vulkan_device->acquire_cmd();
+  ASSERT_NE(canceled, nullptr);
+  EXPECT_EQ(vulkan_device->acquire_cmd(), nullptr);
+  EXPECT_EQ(vulkan_device->cancel(canceled), RErr::Ok);
+  EXPECT_EQ(vulkan_device->cancel(canceled), RErr::BadState);
+
+  Cmd* command = vulkan_device->acquire_cmd();
+  ASSERT_NE(command, nullptr);
+  RTextureHandle swapchain{};
+  ASSERT_TRUE(vulkan_device->acquire_swapchain(&swapchain));
+
+  RPassDesc pass{};
+  pass.color = swapchain;
+  pass.depth = {};
+  pass.load_c = RLoad::Clear;
+  pass.load_d = RLoad::DontCare;
+  pass.store_c = RStore::Store;
+  pass.store_d = RStore::Discard;
+  pass.clear_c[0] = triangle_scene::CLEAR_COLOR[0];
+  pass.clear_c[1] = triangle_scene::CLEAR_COLOR[1];
+  pass.clear_c[2] = triangle_scene::CLEAR_COLOR[2];
+  pass.clear_c[3] = triangle_scene::CLEAR_COLOR[3];
+  pass.clear_d = 1.0F;
+
+  command->begin_render_pass(pass);
+  command->bind_pipeline(pipeline_);
+  command->bind_group(quad_shader::QUAD_GLOBAL_SET, global_group_);
+  command->bind_vertex(vertex_buffer_);
+  command->bind_index(index_buffer_);
+  command->draw_indexed(0, 3, 1);
+  command->end_pass();
+  ASSERT_TRUE(expect_rerr("VulkanDevice::submit", vulkan_device->submit(command)));
+  EXPECT_EQ(vulkan_device->cancel(command), RErr::BadState);
+  ASSERT_TRUE(expect_rerr("VulkanDevice::present", vulkan_device->present()));
+}
 
 TEST_F(VulkanTriangleTest, renders_indexed_pnc_triangle) {
   VulkanDevice* vulkan_device = device();
   Cmd* command = vulkan_device->acquire_cmd();
   ASSERT_NE(command, nullptr);
 
-  RHandle swapchain = 0;
+  RTextureHandle swapchain{};
   ASSERT_TRUE(vulkan_device->acquire_swapchain(&swapchain));
 
   RPassDesc pass{};
   pass.color = swapchain;
-  pass.depth = 0;
+  pass.depth = {};
   pass.load_c = RLoad::Clear;
   pass.load_d = RLoad::DontCare;
   pass.store_c = RStore::Store;
