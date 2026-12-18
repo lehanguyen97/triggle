@@ -33,12 +33,18 @@ add_executable(triggle
   src/platform/sdl_main.cpp
   src/platform/sdl_app.cpp
   src/platform/app_options.cpp
-  src/platform/triangle_renderer.cpp)
+  src/platform/triangle_renderer.cpp
+  src/platform/offscreen_capture.cpp)
 
 if (EMSCRIPTEN)
   add_library(rhi_webgpu STATIC
+    src/rhi/webgpu/webgpu_translate.cpp
     src/rhi/webgpu/webgpu_device.cpp
-    src/rhi/webgpu/webgpu_device.h)
+    src/rhi/webgpu/webgpu_resources.cpp
+    src/rhi/webgpu/webgpu_commands.cpp
+    src/rhi/webgpu/webgpu_translate.h
+    src/rhi/webgpu/webgpu_device.h
+    src/rhi/webgpu/webgpu_device_impl.h)
   target_include_directories(rhi_webgpu SYSTEM PRIVATE
     "${EMSCRIPTEN_SYSROOT}/../ports/emdawnwebgpu/emdawnwebgpu_pkg/webgpu/include")
   target_compile_options(rhi_webgpu PRIVATE --use-port=emdawnwebgpu)
@@ -66,12 +72,17 @@ else()
     src/rhi/vulkan/vulkan_impl.cpp
     src/rhi/vulkan/vk_context.cpp
     src/rhi/vulkan/vk_swapchain.cpp
+    src/rhi/vulkan/vk_translate.cpp
     src/rhi/vulkan/vk_device.cpp
+    src/rhi/vulkan/vk_resources.cpp
+    src/rhi/vulkan/vk_commands.cpp
     src/rhi/vulkan/vk_common.h
     src/rhi/vulkan/vk_state.h
     src/rhi/vulkan/vk_context.h
     src/rhi/vulkan/vk_swapchain.h
-    src/rhi/vulkan/vk_device.h)
+    src/rhi/vulkan/vk_translate.h
+    src/rhi/vulkan/vk_device.h
+    src/rhi/vulkan/vk_device_impl.h)
   target_include_directories(rhi_vulkan SYSTEM PRIVATE
     "${volk_include_dir}"
     "${vma_include_dir}"

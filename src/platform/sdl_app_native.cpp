@@ -1,9 +1,6 @@
 #include "platform/sdl_app.h"
 
 #include "platform/test_capture.h"
-#include "quad_layout.h"
-#include "quad_spv.h"
-#include "rhi/vulkan/vk_device.h"
 
 #include <SDL3/SDL_vulkan.h>
 
@@ -12,15 +9,9 @@
 
 namespace {
 
-// Native (Vulkan) composition: the scripted --test-capture plan, the Vulkan
-// loader + test-size-aware window, immediate renderer creation after a
-// synchronous device init, and the per-frame capture hook.
 class NativeSdlApp final : public SdlApp {
 public:
-  NativeSdlApp()
-      : SdlApp(device_, "VulkanDevice",
-          RShaderBlob{QUAD_SPV, QUAD_SPV_SIZE, nullptr, 0, quad_shader::QUAD_VERTEX_ENTRY,
-            quad_shader::QUAD_FRAGMENT_ENTRY}) {}
+  NativeSdlApp() : SdlApp("VulkanDevice") {}
 
 protected:
   void after_parse() override {
@@ -55,8 +46,12 @@ protected:
     return SDL_APP_SUCCESS;
   }
 
+  bool before_submit(rhi::CommandBuffer& cmd, const rhi::SwapchainImage& swapchain) override {
+    return !test_driver || test_driver->encode_capture(*device, cmd, swapchain.width, swapchain.height);
+  }
+
   bool after_submit() override {
-    return !test_driver || test_driver->capture_frame(device_);
+    return !test_driver || test_driver->verify_capture(*device);
   }
 
   std::optional<SDL_AppResult> after_frame(bool frame_rendered) override {
@@ -82,8 +77,10 @@ protected:
     return std::nullopt;
   }
 
-  void shutdown_device() override {
-    device_.shutdown();
+  void before_device_destroy() override {
+    if (test_driver && device) {
+      test_driver->shutdown(*device);
+    }
   }
 
   void platform_shutdown() override {
@@ -94,7 +91,6 @@ protected:
   }
 
 private:
-  VulkanDevice device_;
   std::optional<TestCaptureDriver> test_driver;
   bool vulkan_loader_loaded = false;
 };

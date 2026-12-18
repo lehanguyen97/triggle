@@ -3,6 +3,7 @@
 #include "platform/quad_layout.h"
 #include "rhi/rhi.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -68,18 +69,49 @@ static_assert(sizeof(QuadGlobalUniform) == quad_shader::QUAD_GLOBAL_UBO_SIZE);
 static_assert(alignof(QuadGlobalUniform) == 16);
 static_assert(alignof(QuadGlobalUniform) == quad_shader::QUAD_GLOBAL_UBO_ALIGNMENT);
 
-inline RPipelineDesc make_quad_pipeline_desc(RShaderHandle shader) {
-  RPipelineDesc desc{};
-  desc.shader = shader;
-  desc.stride = static_cast<uint32_t>(PNC_VERTEX_STRIDE);
-  desc.attrs[0] = {0, 2};
-  desc.attrs[1] = {1, 2};
-  desc.attrs[2] = {2, 3};
-  desc.attr_count = 3;
-  desc.depth_test = false;
-  desc.depth_write = false;
-  desc.cull = 0;
-  desc.blend = false;
-  desc.double_sided = false;
-  return desc;
+inline constexpr std::array<rhi::VertexAttribute, 3> QUAD_VERTEX_ATTRIBUTES = {{
+  {0, rhi::VertexFormat::Float32x3, static_cast<uint32_t>(PNC_POSITION_OFFSET)},
+  {1, rhi::VertexFormat::Float32x3, static_cast<uint32_t>(PNC_NORMAL_OFFSET)},
+  {2, rhi::VertexFormat::Float32x4, static_cast<uint32_t>(PNC_COLOR_OFFSET)},
+}};
+
+inline constexpr std::array<rhi::VertexBufferLayout, 1> QUAD_VERTEX_LAYOUTS = {{
+  {
+    static_cast<uint32_t>(PNC_VERTEX_STRIDE),
+    rhi::VertexStepMode::Vertex,
+    QUAD_VERTEX_ATTRIBUTES,
+  },
+}};
+
+// Owns the span-backed arrays referenced by the returned GraphicsPipelineDesc.
+struct QuadPipelineDesc {
+  rhi::Shader shader{};
+  std::array<rhi::BindGroupLayout, 1> bind_group_layouts{};
+  std::array<rhi::ColorTargetDesc, 1> color_targets{};
+
+  rhi::GraphicsPipelineDesc desc() const {
+    rhi::GraphicsPipelineDesc out{};
+    out.vertex_shader = shader;
+    out.fragment_shader = shader;
+    out.vertex_entry = quad_shader::QUAD_VERTEX_ENTRY;
+    out.fragment_entry = quad_shader::QUAD_FRAGMENT_ENTRY;
+    out.vertex_layouts = QUAD_VERTEX_LAYOUTS;
+    out.bind_group_layouts = bind_group_layouts;
+    out.color_targets = color_targets;
+    out.depth_stencil.format = rhi::Format::Undefined;
+    out.depth_stencil.depth_test = false;
+    out.depth_stencil.depth_write = false;
+    out.raster.cull = rhi::CullMode::None;
+    return out;
+  }
+};
+
+inline QuadPipelineDesc make_quad_pipeline_desc(
+  rhi::Shader shader, rhi::BindGroupLayout global_layout, rhi::Format color_format) {
+  QuadPipelineDesc cfg{};
+  cfg.shader = shader;
+  cfg.bind_group_layouts[0] = global_layout;
+  cfg.color_targets[0].format = color_format;
+  cfg.color_targets[0].blend.enabled = false;
+  return cfg;
 }

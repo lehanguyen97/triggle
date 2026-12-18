@@ -48,7 +48,7 @@ No current component is described as runnable or production-ready. The external 
 6. Generic primitive generation is Board-free. Board-aware mesh building and Board-to-scene mapping are separate adapters.
 7. Picking has a generic `RaycastBackend` and a game-level `PegPicker`. Stable collider/entity IDs connect them without exposing physics APIs to game rules.
 8. Accepted moves, not `Board::band_dirty`, drive presentation synchronization. Placed bands, claimed markers, score/token/turn/terminal text, and relevant blockers update after `place_band` succeeds.
-9. The first renderer has one unlit solid-color backend and one main color/depth pass. `Device`/`Cmd` follow `rhi-design.md`; PBR and additional passes are not prototype prerequisites.
+9. The first renderer has one unlit solid-color backend and one main color/depth pass. `rhi::Device`/`rhi::CommandBuffer`/`rhi::RenderPass`/`rhi::CopyPass` follow `rhi-design.md` v2 (`namespace rhi`); PBR and additional passes are not prototype prerequisites.
 10. The first playable slice uses SDL window-title/console feedback and an explicit reset key. It does not require a UI framework or real asset system.
 11. `Board` owns the official 21-token terminal state and winner queries. `GameSession` rejects selection and placement once finished; only explicit reset starts a new game, and minimal winner/shared-winner text is presentation output rather than a rich win screen.
 12. Final static-mesh blockers use the approved simple CPU collision-mesh backend behind `RaycastBackend`. An optional Box3D/Jolt/Bullet-style adapter remains a pluggable path behind that interface, not an integration; no physics engine or its types enter `core`.
@@ -69,7 +69,7 @@ SDL3 Application --events/timing--> InputController --orbit/zoom--> Camera
        |                                                                                  |
        |                                                                                  +--> RaycastBackend
        |
-       +--window/resize--> RHI Device
+       +--window/resize--> RHI Device/Surface
 
 Board --anchors/topology, read-only--> BoardScenePresenter
 PrimitiveMeshFactory --> BoardMeshBuilder --CPU mesh data--> BoardScenePresenter
@@ -81,7 +81,7 @@ BoardScenePresenter --collider updates---------> RaycastBackend
 
 Scene --entities/world transforms--> RenderExtractor
 Camera --view_proj-----------------> RenderExtractor
-RenderExtractor --DrawContext------> UnlitRenderer --Cmd/resources--> RHI Device
+RenderExtractor --DrawContext------> UnlitRenderer --CommandBuffer/resources--> RHI Device
 ```
 
 The high-level dependency rule is **platform composition → game/presentation adapters → pure data and
@@ -94,9 +94,9 @@ Vulkan, WebGPU, a physics engine, scene headers, or rendering headers.
 - `GameSession` owns one `Board` and semantic interaction state, including the finished-state selection/placement lock. `InputController` owns raw button/gesture phase, not a second Board or selection model. Explicit reset is the only new-game action.
 - `Scene` owns stable `EntityId` records, hierarchy, local/world transforms, visibility, and visual mesh/material references. It does not own GPU buffers.
 - `BoardScenePresenter` owns Board-index-to-entity/collider maps and `bands_dirty`, `markers_dirty`, `preview_dirty`, and `feedback_dirty`. These flags never enter `Board`.
-- `RenderResources` owns mesh/shader/pipeline/group `RHandle` lifetimes through `Device`; `Device` outlives all of them.
+- `RenderResources` owns typed `rhi::Handle` (`rhi::Buffer`, `rhi::Texture`, `rhi::Shader`, `rhi::BindGroupLayout`, `rhi::BindGroup`, `rhi::GraphicsPipeline`) lifetimes through `rhi::Device`; `rhi::Device` outlives all of them and its `rhi::Surface`.
 - `PegPicker` owns the collider-to-peg mapping and borrows a `RaycastBackend`. The backend owns collider records, not `Board`.
-- `EntityId`, `ColliderId`, and game mesh/material IDs are distinct stable domains. Reused IDs need generations; raw vector positions and `RHandle` values are not gameplay identity.
+- `EntityId`, `ColliderId`, and game mesh/material IDs are distinct stable domains. Reused IDs need generations; raw vector positions and `rhi::Handle` values are not gameplay identity.
 - Render extraction and drawing borrow scene/resource state for one frame. They do not retain mutable Board pointers or mutate game state.
 
 ### 2.3 Transform rule
@@ -117,7 +117,7 @@ world transforms, and collider transforms are synchronized before picking. `Boar
 
 | Component | Responsibility and ownership | Allowed dependencies | Status |
 | --- | --- | --- | --- |
-| `SdlApplication` | `SDL_AppInit/Event/Iterate/Quit`; window, event queue, resize/minimize, monotonic `dt`, composition root, idempotent partial-init cleanup. | SDL3; public interfaces of session, camera, presenter, renderer, and `Device`. | **designed** (`sdl_main.cpp` is planned; no code) |
+| `SdlApplication` | `SDL_AppInit/Event/Iterate/Quit`; window, event queue, resize/minimize, monotonic `dt`, `rhi::create_device_async` + `tick_fn` swap (`tick_boot` -> `tick_frame`), `rhi::Surface`, composition root, idempotent partial-init cleanup. | SDL3; public interfaces of session, camera, presenter, renderer, and `rhi::Device`. | **designed** (`sdl_main.cpp` is planned; no code) |
 | `InputController` | Normalize SDL input; track press/release, drag threshold, focus loss; route right-drag/wheel to camera and left click/drag to session; request confirm/cancel/reset. | SDL event data, `Camera`, `GameSession`, `PickRay`; no Board mutation or RHI. | **proposed** |
 | `GameSession` | Own `Board`; selected/hovered peg, pending pair, filtered candidates/cursor; click/drag convergence; unique commit, ambiguous confirm/cancel; block selection/placement when finished; explicit reset; return accepted-move information. | Board public API, `PegPicker`, value types; no SDL, Scene, RHI, physics, or UI. | **proposed** |
 | `Board` | Pegs/index, candidate bands/triangles, placed bands, edges/used pegs, scores/current turn, `pieces_remaining[4]` and `finished`; `Board(n, tokens_per_player = 21)` plus pure `has_scoring_move()`/`winners()` and ordered `place_band` mutation including terminal evaluation. | C++ standard library and GLM only. | **interface only** (`board.cpp` empty) |
@@ -145,10 +145,10 @@ re-enables selection.
 | Prototype asset descriptors | Small built-in table of primitive mesh, color, offset/scale, and collider role/radius. This is metadata, not an asset manager. | Plain values and game mesh IDs. | **proposed** |
 | `BoardScenePresenter` | Spawn/reset entities from anchors + descriptors; maintain stable mappings; request mesh uploads; own move/preview/feedback dirty flags; register/update relevant colliders. | Board read-only, `BoardMeshBuilder`, `Scene`, `RenderResources`, abstract collider registration. | **proposed** |
 | `Scene` | Entities, hierarchy, local/world transforms, visibility, visual mesh/material refs; transform propagation. | GLM, stable IDs, metadata; no Board, SDL, RHI, or physics API. | **proposed** |
-| `RenderResources` | Own CPU-to-GPU resource translation and all `RHandle` destruction; provide unlit mesh/pipeline/group lookups. | `Device`, CPU mesh data, shader blobs/layouts; no Board rules. | **proposed** |
+| `RenderResources` | Own CPU-to-GPU resource translation and all typed `rhi::Handle` destruction; select SPIR-V vs WGSL via `device.backend()`; provide unlit mesh/pipeline/bind-group lookups. | `rhi::Device`, CPU mesh data, shader blobs/layouts; no Board rules. | **proposed** |
 | `RenderExtractor` + `DrawContext` | Read Scene and Camera; emit transient global data and `RenderObject` list with transforms, mesh/material IDs, visibility, and sort keys. | Scene/Camera read-only and resource metadata; no Board mutation or backend API. | `DrawContext` **designed**; extractor **proposed** |
-| `UnlitRenderer` | Sort/record the DrawContext through one main pass; bind global/material groups and per-object transforms; no game decisions. | `DrawContext`, `RenderResources`, `Device`/`Cmd`. | **proposed** |
-| `Device` / `Cmd` | Explicit handles/layouts, buffers/textures/shaders/pipelines, hidden upload staging, acquire/record/submit/present, deferred destruction, resize/device errors. | SDL window handle at init; Vulkan or WebGPU only inside the selected backend. | **designed** by `rhi-design.md` v1.1; no current header/backend |
+| `UnlitRenderer` | Sort/record the DrawContext through one main `rhi::RenderPass` (and `rhi::CopyPass` uploads); bind Triggle's `group 0 = global` / `group 1 = material` convention and per-object `push_uniform` transforms; no game decisions. | `DrawContext`, `RenderResources`, `rhi::Device`/`rhi::CommandBuffer`/`rhi::RenderPass`/`rhi::CopyPass`. | **proposed** |
+| `rhi::Device` / `rhi::CommandBuffer` | Reusable `namespace rhi` v2: async bootstrap (`create_device_async`), decoupled `Surface`, generational typed handles, `BindGroupLayout`/`BindGroup`, `CopyPass`/`RenderPass`/`ComputePass`, `push_uniform`, `submit` presenting swapchain, async `Readback`, deferred destruction. | `SDL_Window*` at `create_surface`; Vulkan or WebGPU only inside the selected backend. | **designed** by `rhi-design.md` v2; no current header/backend |
 
 For the first runnable scene, a shared solid-color octagonal peg disc is sufficient; a quad or billboard
 sprite can use the same factory without adding an asset system. Peg visuals and peg pick radius are
@@ -200,12 +200,12 @@ preserving the public `PegPicker.pick_peg` behavior expected by the game spec.
 
 1. `SDL_AppInit` initializes SDL video, creates the resizable backend-appropriate window, and initializes monotonic timing. Every failure path cleans up only successfully initialized objects.
 2. `SdlApplication` constructs `Board(5)` with the default 21 tokens per player, `GameSession`, `Camera`, `InputController`, and empty Scene/presenter state. No GPU object is referenced by Board. Construction also computes initial terminal state, which matters for degenerate-board tests such as `Board(0)`.
-3. The selected `Device.init(window)` creates its native/browser resources. WebGPU may remain asynchronously “not ready”; SDL events continue and drawing waits for readiness.
-4. `RenderResources` creates the offline-compiled unlit shader, explicit layout, PNC pipeline, depth target, groups, and upload resources. Runtime Slang compilation and `libslang` linkage are not used.
+3. `rhi::create_device_async` bootstraps the selected backend outside `rhi::Device` (no `Device::init()` and no readiness enum on `Device`). `SdlApplication` initializes `tick_fn = tick_boot` to poll `rhi::poll_bootstrap`; Vulkan settles synchronously while WebGPU settles asynchronously via `WGPUCallbackMode_AllowSpontaneous` with zero Asyncify/JSPI. Inside `on_ready`, `SdlApplication` stores `rhi::Device`, calls `create_surface(window)`, destroys the bootstrap token, initializes GPU resources, and swaps `tick_fn` to `tick_frame` so the hot path has zero readiness checks.
+4. `RenderResources` selects the offline-compiled SPIR-V or WGSL artifact via `device.backend()` into single-field `rhi::ShaderDesc`, creates explicit `rhi::BindGroupLayout`/`rhi::BindGroup` handles (following Triggle's renderer-layer `group 0 = global`, `group 1 = material` convention), the PNC `rhi::GraphicsPipeline`, and the depth target, and records initial mesh uploads in a `rhi::CopyPass`. Runtime Slang compilation and `libslang` linkage are not used.
 5. `PrimitiveMeshFactory` creates shared local primitives. `BoardMeshBuilder` creates the Board-aware fan and empty dynamic band/marker arrays.
 6. `BoardScenePresenter` reads Board anchors/topology and prototype descriptors, creates stable entities and initial local transforms, uploads meshes through `RenderResources`, and registers peg colliders plus initial relevant blockers with stable IDs.
-7. Positive framebuffer dimensions update Camera and the UI-free viewport. The presenter writes initial scores, remaining tokens, current turn, controls, and any construction-time `finished`/`winners()` result to the SDL title. The first `SDL_AppIterate` may now draw.
-8. On quit, stop new work; release presenter/renderer resources before `Device`, complete backend-specific deferred destruction, release swapchain/surface/device, then window and SDL. Native Vulkan waits/drains as required; browser WebGPU follows callback/refcount semantics and does not add a native fence wait or explicit browser present.
+7. Positive framebuffer dimensions update Camera and the UI-free viewport. The presenter writes initial scores, remaining tokens, current turn, controls, and any construction-time `finished`/`winners()` result to the SDL title. Once `tick_fn` has swapped to `tick_frame`, `SDL_AppIterate` draws directly.
+8. On quit, stop new work; destroy any active `rhi::Bootstrap`; release presenter/renderer resources and `rhi::Surface` before `rhi::Device`, draining deferred destruction in `~Device()`, then destroy the window and SDL. Native Vulkan waits/drains as required; browser WebGPU follows callback/refcount semantics with zero Asyncify/JSPI and no blocking fence wait.
 
 ### 4.2 Frame and input
 
@@ -215,8 +215,8 @@ preserving the public `PegPicker.pick_peg` behavior expected by the game spec.
 4. `GameSession` updates hover, selection, candidate cursor, or preview without mutating Board, except at a unique commit or confirmed ambiguous commit. A finished Board rejects new selection and placement while leaving camera controls available. Explicit reset replaces Board state and clears all gesture/candidate/terminal presentation state.
 5. After every accepted move/reset, the application runs `BoardScenePresenter` synchronization **before the next pointer command** and before extraction. This updates changed meshes/entities/colliders and score/token/turn/`finished`/`winners()` feedback, keeping a later pick in the same ordered event batch on the new scene revision. Any remaining preview/feedback sync finishes before extraction. Rejected or unconfirmed candidates produce no move synchronization.
 6. `RenderExtractor` reads current Scene + Camera into a transient `DrawContext`; `UnlitRenderer` sorts and records it.
-7. With a positive viewport and ready device, rendering follows `acquire_cmd → acquire_swapchain → begin_render_pass → binds/push/draw → end_pass → submit → present`. A null command is treated as device loss/an error. If `acquire_swapchain` returns false, call/schedule `resize` and skip the frame without treating it as a game error.
-8. Present tolerates suboptimal native results; browser presentation occurs when the callback returns. Destruction requested during the frame is deferred until the backend’s safe point.
+7. In `tick_frame` (device guaranteed ready by construction), call `device.tick()` for housekeeping, and with a positive viewport record `acquire_command_buffer → acquire_swapchain(surface) → [CopyPass] → begin_render_pass → binds/push_uniform/draw_indexed → end → submit` (swapchain presentation is folded into `submit`). A null `CommandBuffer` is treated as device loss/an error. If `acquire_swapchain` returns an empty `SwapchainImage`, call `cancel(cmd)`, call/schedule `resize_surface`, and skip the frame without treating it as a game error.
+8. `submit` tolerates suboptimal native present results; browser presentation occurs when the callback returns. Destruction requested during the frame is deferred and retired in `device.tick()` once referencing fences signal.
 
 ### 4.3 Successful move, including ambiguity
 
@@ -265,17 +265,17 @@ candidates cannot prevent the terminal result and that all highest-scoring playe
 1. **Spawn/reset:** Board-local anchors + descriptors → presenter spawn mapping → entity local transforms → Scene world propagation → peg/blocker registration.
 2. **Static prototype frames:** transforms remain scene-owned and static; selection/preview changes affect visual state, not Board anchors. Presenter mesh updates go through `RenderResources` before command recording.
 3. **Extraction:** Scene world transforms + Camera `view_proj` + resource metadata become immutable frame draw data. Sorting by pipeline/material does not reorder game rules or IDs.
-4. **GPU recording:** `UnlitRenderer` resolves game resource IDs to live `RHandle`s, binds the unlit pipeline and global/material groups, supplies object transforms, draws indexed PNC meshes, and ends the only main pass.
+4. **GPU recording:** `UnlitRenderer` resolves game resource IDs to live typed `rhi::Handle`s, uploads dirty meshes via `rhi::CopyPass`, binds the unlit `rhi::GraphicsPipeline` and Triggle's global/material `rhi::BindGroup`s, supplies object transforms via `push_uniform`, draws indexed PNC meshes, and calls `end()` on the single main `rhi::RenderPass`.
 5. **Picking order:** after camera/scene/collider synchronization and before handling the corresponding pointer command, so the ray and colliders describe the same scene revision.
 6. **Later animated frame:** GameSession state → AnimationSystem local-transform writes → Scene world propagation → collider `set_transform` updates → picking → extraction/draw. Animation never writes Board anchors and no physics step is implicit.
 
 ## 5. First rendering contract
 
-- Implement `rhi-design.md` v1.1 rather than inventing backend-specific game calls. Game code creates/binds/draws/submits through `Device`/`Cmd`; Vulkan/WebGPU headers stay in their backend.
-- Start with **one** backend (Vulkan on Linux, otherwise the planned WebGPU path), one unlit Slang shader pair, explicit `RShaderLayout`, PNC (`40` bytes), indexed `uint16` geometry, and one color/depth pass.
-- Compile Slang offline to SPIR-V/WGSL plus the typed layout sidecar. Validate `vec3` padding and seating-chart bindings; do not parse WGSL at runtime or link `libslang`.
+- Implement `rhi-design.md` v2 (`namespace rhi`) rather than inventing backend-specific game calls. Game code creates/records/submits through `rhi::Device`, `rhi::CommandBuffer`, `rhi::CopyPass`, and `rhi::RenderPass`; Vulkan/WebGPU headers stay in their backend.
+- Start with **one** backend (Vulkan on Linux, otherwise the planned WebGPU path), one unlit Slang shader pair selected via `device.backend()` into single-field `rhi::ShaderDesc`, explicit `rhi::BindGroupLayout`/`rhi::BindGroup` following Triggle's renderer-layer `group 0 = global` / `group 1 = material` convention (renderer policy, not RHI policy), PNC (`40` bytes) `rhi::VertexBufferLayout`, indexed `rhi::IndexType::Uint16` geometry, and one color/depth `rhi::RenderPass`.
+- Compile Slang offline to SPIR-V/WGSL plus hand-authored C++ layout headers. Validate `vec3` padding and bindings; do not parse WGSL at runtime or link `libslang`.
 - Keep resource ownership in `RenderResources`; `bind_pipeline` resets groups, so global/material groups are rebound as required. Object transforms are render data, not Board state.
-- Recreate size-dependent targets at a frame boundary. `acquire_swapchain == false` means resize/hidden/zero-size recovery, not a failed move or a reason to mutate the session.
+- Recreate size-dependent targets at a frame boundary via `resize_surface`. An empty `SwapchainImage` from `acquire_swapchain` means resize/hidden/zero-size recovery (`cancel(cmd)` + `resize_surface` + skip frame), not a failed move or a reason to mutate the session.
 - Validate handles, pass state, resize/minimize, device-lost/error logging, deferred destruction, and clean shutdown with the backend’s available validation tooling. One visible frame is not proof of lifecycle correctness.
 
 ## 6. Prototype evidence and reuse
@@ -322,9 +322,9 @@ code import harder than focused conceptual porting.
 | Path (status: external prototype) | Concrete finding | Reuse decision and integration constraints |
 | --- | --- | --- |
 | `src/main.cpp`; `src/vk_context.{hpp,cpp}` | SDL callback entry, SDL Vulkan extensions/surface, volk/VMA/device creation, and reverse-order cleanup. | Adapt individual SDL/Vulkan sequences after ownership review. The prototype’s `VulkanContext` owns the window, while this architecture’s application does; it uses assertions/`exit`, selects a simple device/queue, and is not a complete robust RHI error model. |
-| `src/vk_swapchain.{hpp,cpp}`; `src/vk_renderer.{hpp,cpp}`; `src/vk_sync.{hpp,cpp}` | Acquire/out-of-date/suboptimal handling, per-frame fences/acquire semaphores, per-image render-complete semaphores, dynamic rendering/barriers, resize, submit/present, and cleanup. | Best frame-lifecycle reference. It must be reshaped to `acquire_swapchain=false → resize → skip`. Add hidden/zero-size handling and actual pixel-size policy. Audit lifetime order: recreate currently destroys the depth image before its view; hard-coded formats and `vkDeviceWaitIdle` are prototype choices, not RHI policy. |
-| `src/vk_mesh.{hpp,cpp}`; `src/vk_shader_data.{hpp,cpp}` | Combined vertex/index VMA buffer, mapped upload, and per-frame shader-data ring. | Reference buffer ownership and frame-ring idea. Current RHI hides staging, uses `uint16` indices for this scene, and defers buffer-device-address; do not copy its BDA-based uniform path or assume mapped memory is device-local/staging-correct. |
-| `src/vk_shader.cpp`; `src/vk_pipeline.cpp`; `assets/shader.slang` | Slang-to-SPIR-V module creation and a dynamic-rendering graphics pipeline. | Use only as Vulkan object-mapping reference. It compiles Slang at runtime and links Slang, conflicting with offline blobs/no `libslang`; its bindless/device-address features are explicitly deferred by current RHI v1.1. The shader’s Sascha Willems copyright and MIT SPDX notice must be retained and followed if that file is reused. |
+| `src/vk_swapchain.{hpp,cpp}`; `src/vk_renderer.{hpp,cpp}`; `src/vk_sync.{hpp,cpp}` | Acquire/out-of-date/suboptimal handling, per-frame fences/acquire semaphores, per-image render-complete semaphores, dynamic rendering/barriers, resize, submit/present, and cleanup. | Best frame-lifecycle reference. It must be reshaped to empty `SwapchainImage → cancel(cmd) → resize_surface → skip` and present folded into `submit`. Add hidden/zero-size handling and actual pixel-size policy. Audit lifetime order: recreate currently destroys the depth image before its view; hard-coded formats and `vkDeviceWaitIdle` are prototype choices, not RHI policy. |
+| `src/vk_mesh.{hpp,cpp}`; `src/vk_shader_data.{hpp,cpp}` | Combined vertex/index VMA buffer, mapped upload, and per-frame shader-data ring. | Reference buffer ownership and frame-ring idea. Current RHI encapsulates staging inside `CopyPass`, uses `uint16` indices for this scene, and defers buffer-device-address; do not copy its BDA-based uniform path or assume mapped memory is device-local/staging-correct. |
+| `src/vk_shader.cpp`; `src/vk_pipeline.cpp`; `assets/shader.slang` | Slang-to-SPIR-V module creation and a dynamic-rendering graphics pipeline. | Use only as Vulkan object-mapping reference. It compiles Slang at runtime and links Slang, conflicting with offline blobs/no `libslang`; its bindless/device-address features are explicitly deferred by current RHI v2. The shader’s Sascha Willems copyright and MIT SPDX notice must be retained and followed if that file is reused. |
 | `src/vk_textures.{hpp,cpp}`; `src/vk_descriptors.{hpp,cpp}` | KTX mip staging, image transitions, sampler/anisotropy setup, and one variable-count combined-image-sampler binding/pool/set. | Later texture/upload reference only. Textures, KTX, bindless descriptors, and these extra dependencies are outside the unlit first slice; row pitch/format/usage validation still needs an RHI-specific implementation. |
 | `src/gltf.{hpp,cpp}` | fastgltf CPU mesh extraction with no Vulkan objects in the parser. | Later `AssetLibrary` reference only. It flattens primitives, ignores scene/node transforms and materials, flips Y for a tutorial convention, converts indices to `uint32`, and supplies no simplified collision meshes. It is not a complete asset layer. |
 
@@ -375,7 +375,7 @@ know about presentation.
 | Camera | Known center/corner rays with zero-to-one depth, orbit/zoom clamps, resize aspect, and no ray for zero/invalid viewport or non-invertible matrix. |
 | Primitive meshes | TC-05 12 vertices/18 indices/normals/AABB; hex fan winding; peg primitive counts; claimed-marker vertices/orientation/winding and no unintended Board mutation. |
 | Scene synchronization | One accepted move updates bands, score/tokens/turn exactly once; claims add markers exactly once; last-token/exhaustion updates finished/winner text; rejected/unconfirmed moves change nothing; reset restores baseline; stable IDs survive ordinary moves. |
-| RHI smoke/debug | Offline shader/layout checks; clear → draw board → draw move; resize/out-of-date/suboptimal/hidden; validation errors; deferred destruction and repeated clean shutdown. Browser checks include async readiness and no explicit surface-present call. |
+| RHI smoke/debug | Offline shader/layout checks; `CopyPass` upload → clear → draw board → draw move; `submit` presentation; empty `SwapchainImage` resize/out-of-date/suboptimal/hidden recovery; validation errors; deferred destruction and repeated clean shutdown. Browser checks include `create_device_async` + `tick_fn` swap, zero Asyncify/JSPI, and no separate surface-present call. |
 
 Continue using `board_to_ascii`/`bands_to_ascii` for pure-logic diagnosis and SDL title/console for the first
 playable feedback. Optional ray/collider wireframes and GPU labels can be added later as debug-only render

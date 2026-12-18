@@ -2,17 +2,19 @@
 
 ## Goal
 
-One `core/` game (chess board viewer, ~100 draws) running on two backends:
-Vulkan (full power, Linux) and WebGPU (dev machine / browser).
-No rendergraph, no editor, no bindless in v1. Bindless stays a reserved slot.
+A reusable C++20 rendering hardware interface (`namespace rhi`) targeting two
+backends — **Vulkan** (native Linux/desktop) and **WebGPU** (browser via
+Emscripten/emdawnwebgpu and native Dawn) — with **zero Asyncify/JSPI**. Triggle
+(~100 draws) is its first consumer, not its sole target; RHI stays clean of
+game- or glTF-specific policy.
 
-Non-goals: N-backend abstraction, shader runtime compile, asset baking pipeline,
-multithreading, GPU-driven culling. Those are M4+ exercises, not v1.
-Also non-goals (from SDL WebGPU lessons): runtime WGSL parsing/reflection,
-arbitrary group/binding layouts, global descriptor-array emulation, retained
-public texture views, compatible-format reinterpretation, fragment writable
-storage, texture atomics. Unsupported combos fail clearly, never silently
-downgrade.
+Non-goals: N-backend kitchen sink (Metal/D3D12), runtime shader compilation or
+`libslang` linkage, runtime WGSL parsing/reflection, runtime bind-group hash
+caches, asset baking pipelines, multithreaded command recording, GPU-driven
+culling, global descriptor-array emulation, retained public texture views,
+compatible-format reinterpretation, fragment writable storage, texture atomics.
+Unsupported combinations fail clearly (`Error::Unsupported` / `Error::BadState`
+/ null handle), never silently downgrade.
 
 ## Methods: sokol vs SDL GPU vs Bevy/wgpu vs ours
 
@@ -23,246 +25,408 @@ Narrow tables on purpose — one per step, derivation as text below. No HTML.
 | API | Call |
 |---|---|
 | sokol | `sg_setup(desc)` |
-| SDL3 GPU | `CreateGPUDevice()` + `ClaimWindowForGPUDevice()` |
+| SDL3 GPU | `SDL_CreateGPUDevice()` + `SDL_ClaimWindowForGPUDevice()` |
 | Bevy | `RenderDevice::new(wgpu::Device)` |
-| Ours | `Device::init(window)` |
+| Ours | `rhi::create_device_async(desc, on_ready, on_error)` + `poll_bootstrap()` + `destroy_bootstrap()` |
 
-Derivation: SDL shape (device + claim). No `sg_setup` globals.
+Derivation: WebGPU adapter/device acquisition is asynchronous and we reject
+Asyncify/JSPI. Pulling bootstrap out of `Device` eliminates `Device::init()` and
+any readiness state enum (`Idle`/`Pending`/`Ready`/`Failed`) — once a `Device`
+exists, it is guaranteed ready. App loops (`SDL_MAIN_USE_CALLBACKS`) swap a
+phase function pointer (`tick_boot -> tick_frame`) inside `on_ready`, so the
+frame hot path has zero init/readiness checks. Vulkan invokes `on_ready`
+synchronously.
+
+### Surface
+
+| API | Call |
+|---|---|
+| sokol | implicit single window in `sg_setup` |
+| SDL3 GPU | `SDL_ClaimWindowForGPUDevice(dev, window)` |
+| Bevy | `wgpu::Instance::create_surface()` + `surface.configure()` |
+| Ours | `create_surface(SDL_Window*)` + `resize_surface(surface, w, h)` + `surface_format(surface)` + `destroy(surface)` |
+
+Derivation: decoupling `Surface` from `Device` lets a device run headless for
+compute, offscreen rendering, and automated tests, and supports resizing or
+recreating a surface without re-bootstrapping the device.
 
 ### Buffer
 
 | API | Call |
 |---|---|
 | sokol | `sg_make_buffer(desc)` -> `sg_buffer{id}` |
-| SDL3 GPU | `CreateGPUBuffer()` + `CreateGPUTransferBuffer()` staging |
+| SDL3 GPU | `SDL_CreateGPUBuffer()` + `SDL_CreateGPUTransferBuffer()` |
 | Bevy | `create_buffer(BufferDescriptor)` |
-| Ours | `create_buffer(RBufferDesc)` |
+| Ours | `create_buffer(BufferDesc{size, usage})` -> `Buffer` |
 
-Derivation: sokol handle (u32) + SDL split (gpu-only + staging). Bevy merged staging is hidden.
+Derivation: generational 32-bit `Handle<BufferTag>` (sokol compactness + safety)
+with explicit `BufferUsage` flags (`Vertex`, `Index`, `Uniform`, `Storage`,
+`CopySrc`, `CopyDst`, `Indirect`). Staging rings live inside `CopyPass` rather
+than forcing callers to manage transfer buffers on day one.
 
 ### Texture
 
 | API | Call |
 |---|---|
 | sokol | `sg_make_image(desc)` |
-| SDL3 GPU | `CreateGPUTexture()` |
+| SDL3 GPU | `SDL_CreateGPUTexture()` |
 | Bevy | `create_texture(TextureDescriptor)` |
-| Ours | `create_texture(RTextureDesc)` |
+| Ours | `create_texture(TextureDesc{format, dimension, w, h, layers, mips, samples, usage})` -> `Texture` |
 
-Derivation: same. Ours adds `TARGET/DEPTH` usage bit like SDL.
+Derivation: WebGPU/SDL shape with explicit `TextureUsage` bitmask (`Sampled`,
+`Storage`, `ColorTarget`, `DepthStencil`, `CopySrc`, `CopyDst`) and
+`TextureDimension` (`D2`, `D2Array`, `Cube`, `D3`).
 
 ### Sampler
 
 | API | Call |
 |---|---|
 | sokol | `sg_make_sampler(desc)` |
-| SDL3 GPU | `CreateGPUSampler()` |
-| Bevy | `create_sampler()` |
-| Ours | `create_sampler(RSamplerDesc{min,mag,mip,wrap_u/wrap_v,aniso,compare})` |
+| SDL3 GPU | `SDL_CreateGPUSampler()` |
+| Bevy | `create_sampler(SamplerDescriptor)` |
+| Ours | `create_sampler(SamplerDesc{min, mag, mip, address_u/v/w, max_anisotropy, compare_enable, compare_op})` -> `Sampler` |
 
-Derivation: identical, extended for PBR (repeat/mips/aniso). Shadow keeps `Depth+Comparison+Clamp+Nearest`.
+Derivation: standard filter/mipmap/address/anisotropy/comparison descriptor.
+Shadow samplers use `compare_enable = true`, `compare_op = CompareOp::Less`,
+`AddressMode::ClampToEdge`.
 
 ### Shader
 
 | API | Call |
 |---|---|
 | sokol | `sg_make_shader(desc)` (per-backend blobs) |
-| SDL3 GPU | `CreateGPUShader(spv/dxil/metal)` offline bytes |
+| SDL3 GPU | `SDL_CreateGPUShader()` offline bytes |
 | Bevy | `create_shader_module(ShaderModuleDescriptor)` |
-| Ours | `create_shader(blob,layout)` explicit only + sidecar |
+| Ours | `create_shader(ShaderDesc{code})` -> `Shader` (select blob via `device.backend()`) |
 
-Derivation: SDL/Bevy shape, offline bytes in. Sokol per-backend runtime compile rejected. Slang emits both blobs + `*_layout.h`: https://github.com/shader-slang/slang/blob/master/docs/user-guide/08-compiling.md — v1.1 drops the layout-less overload; mismatch is `BadHandle`.
-
-### Pipeline
-
-| API | Call |
-|---|---|
-| sokol | `sg_make_pipeline(desc)` |
-| SDL3 GPU | `CreateGPUGraphicsPipeline()` / `CreateGPUComputePipeline()` |
-| Bevy | `PipelineCache::queue_render_pipeline()` |
-| Ours | `create_pipeline(RPipelineDesc{attrs[8],double_sided})` |
-
-Derivation: SDL split (graphics vs compute). No Bevy async cache in v1 — blocking create + manual cache map. v1.1 adds `PNUV` second layout + `double_sided` for glTF; still one premul-alpha `blend` preset.
+Derivation: single-field `ShaderDesc{std::span<const std::byte> code}`. Shaders
+are compiled offline (e.g. `slangc` emitting `.spv` + `.wgsl`, no `libslang`
+linkage, no runtime reflection). Callers query constant `device.backend()` to
+supply SPIR-V on Vulkan (validated via `0x07230203` magic header) or UTF-8 WGSL
+on WebGPU.
 
 ### Bind layout
 
 | API | Call |
 |---|---|
 | sokol | implicit in `sg_shader_desc` |
-| SDL3 GPU | implicit in shader + `BindGPU*` slots |
-| Bevy | `AsBindGroup::bind_group_layout_entries()` derive |
-| Ours | `RShaderLayout{groups[2]}` typed facts |
+| SDL3 GPU | implicit in shader + 6 `SDL_BindGPU*` entry points |
+| Bevy | `AsBindGroup::bind_group_layout_entries()` + `BindGroup` |
+| Ours | `create_bind_group_layout(BindGroupLayoutDesc)` + `create_bind_group(BindGroupDesc)` |
 
-Derivation: Bevy derive is the model, handwritten in C++: https://docs.rs/bevy/latest/bevy/render/render_resource/trait.AsBindGroup.html — Frieda lesson: no runtime reflection, layouts from offline sidecar.
+Derivation: first-class `BindGroupLayout` and `BindGroup` handles up to
+`MAX_BIND_GROUPS = 4` with explicit `BindingDesc` (`UniformBuffer`,
+`UniformBufferDynamic`, `StorageBuffer`, `StorageBufferReadOnly`,
+`SampledTexture`, `Sampler`, `StorageTexture`, stage visibility, texture
+dim/sample type, sampler binding type, storage format/access). Zero runtime WGSL
+reflection and zero runtime bind-group hash cache. Seating charts (like
+Triggle's `group 0 = global, group 1 = material`) are consumer policy, not RHI
+hardcoding.
+
+### Pipeline
+
+| API | Call |
+|---|---|
+| sokol | `sg_make_pipeline(desc)` |
+| SDL3 GPU | `SDL_CreateGPUGraphicsPipeline()` / `SDL_CreateGPUComputePipeline()` |
+| Bevy | `PipelineCache::queue_render_pipeline()` |
+| Ours | `create_graphics_pipeline(GraphicsPipelineDesc)` / `create_compute_pipeline(ComputePipelineDesc)` |
+
+Derivation: SDL/WebGPU split between graphics and compute, with general
+`BlendState`, `ColorTargetDesc`, `DepthStencilDesc`, `RasterDesc`, and
+`VertexBufferLayout` (no glTF `double_sided` bool or hardcoded premul-alpha
+preset). Blocking creation; consumers cache pipelines explicitly.
 
 ### Acquire
 
 | API | Call |
 |---|---|
 | sokol | `sg_begin_pass({swapchain})` |
-| SDL3 GPU | `AcquireGPUCommandBuffer()` + `AcquireGPUSwapchainTexture()` |
-| Bevy | `RenderContext::begin_tracked_pass()` |
-| Ours | `acquire_cmd()->cmd + acquire_swapchain(&tex)->bool` |
+| SDL3 GPU | `SDL_AcquireGPUCommandBuffer()` + `SDL_WaitAndAcquireGPUSwapchainTexture()` |
+| Bevy | `RenderContext` + `Surface::get_current_texture()` |
+| Ours | `device.acquire_command_buffer()` + `cmd->acquire_swapchain(surface)` -> `SwapchainImage` |
 
-Derivation: SDL two-step (cmd + swaptex separate). sokol hides it in `begin_pass` — rejected, hides resize failure. `false` = resize/hidden/0-size → `resize()` + skip, no error.
+Derivation: SDL two-step split. Hiding acquire inside `begin_render_pass`
+obscures resize/minimize recovery. An empty `SwapchainImage` (`!swap`) signals
+resize/hidden/0-size: caller invokes `device.cancel(cmd)`, calls
+`device.resize_surface(surface, w, h)` when size is positive, and skips the frame cleanly.
 
 ### Pass
 
 | API | Call |
 |---|---|
 | sokol | `sg_begin_pass(action)` / `sg_end_pass()` |
-| SDL3 GPU | `BeginGPURenderPass(color,depth)` / `BeginGPUComputePass` / `BeginGPUCopyPass` |
+| SDL3 GPU | `SDL_BeginGPUCopyPass` / `SDL_BeginGPURenderPass` / `SDL_BeginGPUComputePass` |
 | Bevy | `begin_tracked_pass()` per `RenderGraph` node |
-| Ours | `begin_render_pass({color,depth,load/store/clear})` generic / `end_pass()` |
+| Ours | `cmd->begin_copy_pass()` / `cmd->begin_render_pass(RenderPassDesc)` / `cmd->begin_compute_pass()` + `pass->end()` |
 
-Derivation: SDL 3-pass split wins, copy pass isolates uploads. sokol single pass can't express it. v1.1 drops the fixed `shadow/main` enum — any order, 1 color + 1 depth cap.
+Derivation: SDL's 3-pass split matches both Vulkan and WebGPU honestly: copy
+passes isolate staging/barriers/readbacks, render passes carry arbitrary color
++ optional depth attachments, and compute passes dispatch without render-pass
+overhead.
 
 ### Bind geometry
 
 | API | Call |
 |---|---|
-| sokol | `sg_apply_bindings{vertex_buffers,index_buffer,...}` |
-| SDL3 GPU | `BindGPUVertexBuffers()` + `BindGPUIndexBuffer()` |
-| Bevy | `set_vertex_buffer()` + `set_bind_group()` |
-| Ours | `bind_vertex(buf)` + `bind_index(buf)` |
+| sokol | `sg_apply_bindings{vertex_buffers, index_buffer, ...}` |
+| SDL3 GPU | `SDL_BindGPUVertexBuffers()` + `SDL_BindGPUIndexBuffer()` |
+| Bevy | `set_vertex_buffer()` + `set_index_buffer()` |
+| Ours | `pass->bind_vertex_buffer(slot, buf, offset)` + `pass->bind_index_buffer(buf, type, offset)` |
 
-Derivation: SDL split (vertex vs index separate). sokol bundles views+samplers — that *is* the bind-group idea, we just name it.
+Derivation: separate vertex-slot and index-buffer binds with explicit byte
+offsets and `IndexType` (`Uint16`/`Uint32`).
 
-### Bind material
+### Bind resources
 
 | API | Call |
 |---|---|
-| sokol | same `sg_apply_bindings` slot |
-| SDL3 GPU | `BindGPUFragmentSamplers(slot)` + `BindGPUFragmentStorage*` |
-| Bevy | `set_bind_group(1, group)` |
-| Ours | `bind_group(0,global)` + `bind_group(1,material)` |
+| sokol | `sg_apply_bindings` views + samplers |
+| SDL3 GPU | `SDL_BindGPUVertexSamplers` / `SDL_BindGPUFragmentSamplers` / `SDL_BindGPU*Storage*` |
+| Bevy | `set_bind_group(index, group, offsets)` |
+| Ours | `pass->bind_group(set, group, dynamic_offsets)` |
 
-Derivation: Bevy/SDL numbering (group 0/1). sokol `views/smplers` maps to group 1 slots. vkguide ch-4 `MaterialInstance{pipe,set}`: https://vkguide.dev/docs/new_vkguide/chapter_4
+Derivation: WebGPU/Vulkan/Bevy model — one verb for all resource types across
+sets `0..3`, with dynamic offsets supported on any user group for
+`UniformBufferDynamic` bindings.
 
-### Per-object
+### Per-draw
 
 | API | Call |
 |---|---|
 | sokol | `sg_apply_uniforms(ub_slot, range)` |
-| SDL3 GPU | `PushGPUVertexUniformData()` |
-| Bevy | push via uniform buffer / `SetBindGroup` slot 2 |
-| Ours | `push_vertex_uniform(slot,data)` + `push_fragment_uniform(slot,data)` |
+| SDL3 GPU | `SDL_PushGPUVertexUniformData()` / `SDL_PushGPUFragmentUniformData()` |
+| Bevy | dynamic uniform buffer or `set_bind_group` |
+| Ours | `pass->push_uniform(data)` (`<= 128` bytes, on `RenderPass` and `ComputePass`) |
 
-Derivation: SDL `Push*` is the portable primitive (Vulkan push-constant/BDA, WebGPU uniforms). sokol `apply_uniforms` identical. Slots 0..3 SDL parity, v1.1 uses slot 0.
+Derivation: one portable fast-path primitive for per-draw/per-dispatch constants
+(transforms, material IDs, dispatch params). Vulkan lowers it to
+`vkCmdPushConstants`; WebGPU reserves `@group(3) @binding(0)` for an internal
+dynamic uniform ring whenever `push_uniform_size > 0` (leaving sets `0..2` for
+the user, or all `0..3` when `push_uniform_size == 0`).
 
 ### Draw
 
 | API | Call |
 |---|---|
-| sokol | `sg_draw(base,n,instances)` |
-| SDL3 GPU | `DrawGPUPrimitives/IndexedPrimitives()` |
-| Bevy | `draw_indexed()` |
-| Ours | `draw_indexed(base,count,instances)` |
+| sokol | `sg_draw(base, n, instances)` |
+| SDL3 GPU | `SDL_DrawGPUPrimitives()` / `SDL_DrawGPUIndexedPrimitives()` / `SDL_DispatchGPUCompute()` |
+| Bevy | `draw()` / `draw_indexed()` / `dispatch_workgroups()` |
+| Ours | `pass->draw(vcount, inst)` / `pass->draw_indexed(icount, inst)` + `compute_pass->dispatch(x, y, z)` |
 
-Derivation: same. Indirect (`DrawGPU*Indirect`) deferred to M4.
+Derivation: direct parity across Vulkan and WebGPU. Indirect draw/dispatch stays
+an additive future step (`BufferUsage::Indirect` is already reserved).
 
-### Upload
+### Upload & readback
 
 | API | Call |
 |---|---|
 | sokol | `sg_update_buffer` / `sg_append_buffer` |
-| SDL3 GPU | `BeginGPUCopyPass` + `UploadToGPUBuffer/Texture` |
-| Bevy | `queue.write_buffer()` |
-| Ours | `upload_buffer()` + `upload_texture(level,rect)` with hidden staging |
+| SDL3 GPU | `SDL_BeginGPUCopyPass` + `SDL_UploadToGPUBuffer/Texture` + `SDL_DownloadFromGPUBuffer` |
+| Bevy | `queue.write_buffer()` / `copy_buffer_to_buffer()` + `map_async()` |
+| Ours | `CopyPass`: `upload_buffer`, `upload_texture`, `copy_buffer`, `copy_texture_to_buffer`, `readback_buffer -> Readback` + `device.poll_readback(rb, on_data) -> ReadbackStatus` |
 
-Derivation: SDL copy-pass is honest (barrier we need on Vulkan). Ours absorbs WebGPU `4B/256B` pad + row-pitch + async map inside. Mips offline in v1.1; explicit `transfer_buffer+cycle` is the M2 stretch door.
+Derivation: copy pass makes transfer ordering and Vulkan barriers explicit while
+keeping staging rings, WebGPU 4B copy alignment, and WebGPU 256B texture
+row-pitch padding encapsulated inside the backend. `readback_buffer` +
+`poll_readback` gives non-blocking GPU-to-CPU readback with zero Asyncify/JSPI.
 
 ### Submit
 
 | API | Call |
 |---|---|
 | sokol | `sg_commit()` |
-| SDL3 GPU | `SubmitGPUCommandBuffer()` |
-| Bevy | `queue.submit()` |
-| Ours | `submit(cmd)` + `present()` |
+| SDL3 GPU | `SDL_SubmitGPUCommandBuffer()` / `SDL_SubmitGPUCommandBufferAndAcquireFence()` |
+| Bevy | `queue.submit()` + `surface_texture.present()` |
+| Ours | `device.submit(cmd) -> Fence`, `device.cancel(cmd)`, `device.is_signaled(fence)`, `device.release(fence)`, `device.tick()` |
 
-Derivation: SDL split (submit vs present) so WebGPU canvas present differs. Browser presents on return; no fence-wait while materialized (Asyncify).
+Derivation: folding swapchain presentation into `submit(cmd)` matches SDL3 GPU
+and removes the browser vs native `present()` divergence — Vulkan presents via
+`vkQueuePresentKHR` right after `vkQueueSubmit2`, native WebGPU calls
+`wgpuSurfacePresent`, and browser WebGPU presents on animation-frame return.
+`Device::tick()` handles post-init fence/readback polling, deferred destruction,
+and WebGPU event pumping.
 
 ### Free
 
 | API | Call |
 |---|---|
 | sokol | `sg_destroy_*` immediate |
-| SDL3 GPU | `ReleaseGPU*` |
+| SDL3 GPU | `SDL_ReleaseGPU*` |
 | Bevy | wgpu drop (refcount) + `TextureCache` |
-| Ours | `destroy(handle)` deferred to frame end |
+| Ours | `device.destroy(handle)` deferred until referencing fences signal |
 
-Derivation: sokol-style deletion queue (https://vkguide.dev/docs/new_vkguide/chapter_2), not wgpu refcount — deterministic on Vulkan. Refs retained until queue-done; loss fail-closed.
+Derivation: deterministic deletion queue (vkguide ch-2:
+https://vkguide.dev/docs/new_vkguide/chapter_2) keyed to submitted `Fence`s and
+retired in `Device::tick()`, avoiding both dangling Vulkan hazards and hidden
+refcount churn.
 
-What we deliberately drop from each: sokol globals + runtime shader compile;
-SDL's 6 `BindGPU*` variants collapsed to 2 groups; Bevy's ECS schedules +
-`RenderGraph` + async `PipelineCache` (hardcoded 2-pass order instead, vkguide ch-1:
-https://vkguide.dev/docs/new_vkguide/chapter_1).
+What we deliberately drop from each: sokol globals + implicit single swapchain +
+runtime shader compile; SDL's 6 `SDL_BindGPU*` slot variants + explicit
+`SDL_GPUTransferBuffer` boilerplate; Bevy's ECS schedules + mandatory
+`RenderGraph` + async `PipelineCache`.
 
 ### Example: same triangle, SDL_GPU vs ours
 
-Tradeoff in one screen. SDL exposes transfer buffers, cycling, and 6 bind
-entry points because it must run on Vulkan + Metal + D3D12. We hide staging
-and fix 2 groups because we only promise Vulkan + WebGPU for ~100 draws.
+Tradeoff in one screen. SDL exposes transfer buffers, cycling, and per-stage
+binding calls to cover Vulkan + Metal + D3D12. `namespace rhi` v2 keeps the
+honest 3-pass split while unifying bindings into `BindGroup`s, folding staging
+into `CopyPass`, and unifying per-draw data into `push_uniform`.
 
 ```c
-// SDL_GPU (C) — explicit staging + copy pass + per-stage binds
-SDL_GPUTransferBuffer* stage = SDL_CreateGPUTransferBuffer(dev, ...);
-void* p = SDL_MapGPUTransferBuffer(dev, stage, false);
-memcpy(p, verts, n); SDL_UnmapGPUTransferBuffer(dev, stage);
-SDL_GPUCommandBuffer* cb = SDL_AcquireGPUCommandBuffer(dev);
-SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cb);
-SDL_UploadToGPUBuffer(cp, &(SDL_GPUTransferBufferLocation){stage,0}, &(SDL_GPUBufferRegion){vb,0,n}, false);
-SDL_EndGPUCopyPass(cp);
-// ... BeginGPURenderPass, BindGPUGraphicsPipeline,
-// BindGPUVertexBuffers, BindGPUFragmentSamplers, PushGPUVertexUniformData,
-// DrawGPUIndexedPrimitives, EndGPURenderPass, SubmitGPUCommandBuffer
+// SDL_GPU (C) — explicit transfer buffer + copy pass + per-stage binds
+void draw_triangle_sdl(
+    SDL_GPUDevice* dev,
+    SDL_Window* window,
+    SDL_GPUGraphicsPipeline* pipeline,
+    SDL_GPUBuffer* vb,
+    SDL_GPUBuffer* ib,
+    const void* verts,
+    Uint32 verts_size,
+    const SDL_GPUTextureSamplerBinding* frag_samplers,
+    Uint32 frag_sampler_count,
+    const float mvp[16]) {
+  SDL_GPUTransferBufferCreateInfo tb_info = {0};
+  tb_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+  tb_info.size = verts_size;
+  SDL_GPUTransferBuffer* stage = SDL_CreateGPUTransferBuffer(dev, &tb_info);
+  void* mapped = SDL_MapGPUTransferBuffer(dev, stage, false);
+  SDL_memcpy(mapped, verts, verts_size);
+  SDL_UnmapGPUTransferBuffer(dev, stage);
+
+  SDL_GPUCommandBuffer* cb = SDL_AcquireGPUCommandBuffer(dev);
+  SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cb);
+  SDL_GPUTransferBufferLocation src = {stage, 0};
+  SDL_GPUBufferRegion dst = {vb, 0, verts_size};
+  SDL_UploadToGPUBuffer(cp, &src, &dst, false);
+  SDL_EndGPUCopyPass(cp);
+  SDL_ReleaseGPUTransferBuffer(dev, stage);
+
+  SDL_GPUTexture* swap = NULL;
+  if (!SDL_WaitAndAcquireGPUSwapchainTexture(cb, window, &swap, NULL, NULL) || !swap) {
+    SDL_CancelGPUCommandBuffer(cb);
+    return;
+  }
+
+  SDL_GPUColorTargetInfo color = {0};
+  color.texture = swap;
+  color.clear_color = (SDL_FColor){0.0f, 0.0f, 0.0f, 1.0f};
+  color.load_op = SDL_GPU_LOADOP_CLEAR;
+  color.store_op = SDL_GPU_STOREOP_STORE;
+
+  SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cb, &color, 1, NULL);
+  SDL_BindGPUGraphicsPipeline(rp, pipeline);
+  SDL_GPUBufferBinding vb_bind = {vb, 0};
+  SDL_BindGPUVertexBuffers(rp, 0, &vb_bind, 1);
+  SDL_GPUBufferBinding ib_bind = {ib, 0};
+  SDL_BindGPUIndexBuffer(rp, &ib_bind, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+  SDL_BindGPUFragmentSamplers(rp, 0, frag_samplers, frag_sampler_count);
+  SDL_PushGPUVertexUniformData(cb, 0, mvp, sizeof(float) * 16);
+  SDL_DrawGPUIndexedPrimitives(rp, 3, 1, 0, 0, 0);
+  SDL_EndGPURenderPass(rp);
+  SDL_SubmitGPUCommandBuffer(cb);
+}
 ```
 
 ```cpp
-// Ours (C++) — staging + barriers + 4B/256B pad hidden inside
-RHandle vb = dev->create_buffer({n, RUse::Vertex, false});
-dev->upload_buffer(vb, 0, verts, n); // hidden copy; texture path is upload_texture(level,rect) with 256B pitch inside, no cycle flag in v1.1
-Cmd* cmd = dev->acquire_cmd();
-RHandle swap; if (!dev->acquire_swapchain(&swap)) return; // false -> resize(), skip frame
-cmd->begin_render_pass({swap, depth, RLoad::Clear, RLoad::Clear, RStore::Store, RStore::Discard, {0,0,0,1}, 1.0f});
-cmd->bind_pipeline(pl);
-cmd->bind_group(0, global); cmd->bind_group(1, mat);
-cmd->bind_vertex(vb); cmd->bind_index(ib);
-cmd->push_vertex_uniform(0, &mvp, sizeof(mvp));
-cmd->draw_indexed(0, 3, 1);
-cmd->end_pass();
-dev->submit(cmd); dev->present();
+// Ours (C++, namespace rhi v2) — CopyPass staging + general BindGroup + push_uniform + present-in-submit
+void draw_triangle_rhi(
+    rhi::Device& dev,
+    rhi::Surface surface,
+    rhi::Texture depth,
+    rhi::GraphicsPipeline pipeline,
+    rhi::BindGroup global_group,
+    rhi::BindGroup material_group,
+    rhi::Buffer vb,
+    rhi::Buffer ib,
+    std::span<const std::byte> verts,
+    const float (&mvp)[16]) {
+  dev.tick();
+
+  rhi::CommandBuffer* cmd = dev.acquire_command_buffer();
+  if (!cmd) {
+    return;
+  }
+
+  rhi::SwapchainImage swap = cmd->acquire_swapchain(surface);
+  if (!swap) {
+    dev.cancel(cmd);
+    return;
+  }
+
+  rhi::CopyPass* copy = cmd->begin_copy_pass();
+  copy->upload_buffer(vb, 0, verts);
+  copy->end();
+
+  rhi::ColorAttachment color{};
+  color.texture = swap.texture;
+  color.load_op = rhi::LoadOp::Clear;
+  color.store_op = rhi::StoreOp::Store;
+  color.clear_color[0] = 0.0f;
+  color.clear_color[1] = 0.0f;
+  color.clear_color[2] = 0.0f;
+  color.clear_color[3] = 1.0f;
+
+  rhi::DepthAttachment depth_att{};
+  depth_att.texture = depth;
+  depth_att.depth_load_op = rhi::LoadOp::Clear;
+  depth_att.depth_store_op = rhi::StoreOp::Discard;
+  depth_att.clear_depth = 1.0f;
+
+  rhi::RenderPassDesc pass_desc{};
+  pass_desc.color_attachments = std::span<const rhi::ColorAttachment>(&color, 1);
+  pass_desc.depth_attachment = depth_att;
+
+  rhi::RenderPass* pass = cmd->begin_render_pass(pass_desc);
+  pass->bind_pipeline(pipeline);
+  pass->bind_group(0, global_group);
+  pass->bind_group(1, material_group);
+  pass->bind_vertex_buffer(0, vb);
+  pass->bind_index_buffer(ib, rhi::IndexType::Uint16);
+  pass->push_uniform(std::as_bytes(std::span<const float, 16>(mvp)));
+  pass->draw_indexed(3);
+  pass->end();
+
+  rhi::Fence fence = dev.submit(cmd);
+  dev.release(fence);
+}
 ```
 
-What we lose: Metal/D3D12 portability, fine-grained cycling (`cycle=true`),
-explicit copy/compute passes, shared SDL validation + RenderDoc workflows.
-What we gain: one upload path, 2 groups, generic `begin_render_pass` (shadow depth-only
-then main color+depth) — enough to learn on, and `binding7` stays free for M4 bindless.
+What we lose: Metal/D3D12 portability, explicit transfer-buffer cycling
+(`cycle = true`), and shared SDL validation tooling.
+What we gain: a reusable Vulkan + WebGPU RHI with zero Asyncify/JSPI, decoupled
+headless-capable `Surface`, full `CopyPass`/`RenderPass`/`ComputePass` split,
+general `BindGroupLayout`/`BindGroup` (up to 4 sets), portable `push_uniform`,
+async `Readback`, and present-in-submit — clean enough to outlive Triggle.
 
 ### Shading-model agnostic (no RHI change for new looks)
 
-RHI is mechanism, material is policy. Phong / PBR / Toon are different
-`.slang` + `RShaderLayout` + `RHandle pipeline`, same verbs. Toon outline, for
-example, reuses v1.1 exactly: same `PNUV attrs[8]`, same `group0/1`, same
-`push slot 0`, extra `pl_outline` with `cull=front`. Only new GPU *capabilities*
-touch `rhi.h`, additively: `fill_mode` (wireframe), `RGBA16F` (HDR), `dim=cube`
-(IBL), `begin_compute_pass` (culling/bloom), `binding7` table (bindless). Old
-pipelines keep working; unsupported combos fail `BadState`, never downgrade.
+RHI is mechanism, material is policy. Unlit, Phong, PBR, and Toon are different
+`.slang` shaders + `BindGroupLayout`s + `GraphicsPipeline`s using the exact same
+verbs. A toon outline pass, for instance, needs zero RHI changes: bind a second
+`GraphicsPipeline` with `RasterDesc{.cull = CullMode::Front}` and a custom
+`BlendState`. HDR (`Format::RGBA16F`), cubemap IBL (`TextureDimension::Cube`),
+wireframe (`FillMode::Line`), and compute post-processing (`ComputePass`) are
+already first-class in v2; unsupported backend combos fail with
+`Error::Unsupported` / `Error::BadState`, never silently downgrade.
 
-## Bindless: same interface, wider arrays (v1 stub)
+## Bindless: same interface, wider arrays (M4 door)
 
-- Today: `bind_group(1)` = 1 material. Later: `bind_group(1)` = slab of N materials +
-  `slot = mesh[instance].slot`. Shader goes from `tex` to
-  `table[slot].tex`. CPU goes from re-bind per draw to bind-once per slab.
-  `binding7` in each group stays undeclared in v1 so M4 is additive.
-  Vulkan `descriptorIndexing+bufferDeviceAddress` stay OFF in v1, enabled behind M4 flag.
-  Cache stays command-local; no global cache until churn proves it (both SDL WebGPU
-  forks deferred it for the same lifetime/eviction/device-loss reasons).
-- Why SDL defers it: WebGPU has no stable bindless yet
-  (`sized-binding-arrays` stepping stone, `bindless` resource tables still open),
-  Metal Tier1 vs Tier2 and D3D12 tiers force app branching, which breaks SDL's
-  "no branching" promise. We only promise Vulkan+WebGPU, so we can reserve the slot.
+- Today: a consumer binds one `BindGroup` per material (or a small slab of UBO
+  entries). Later: `BindGroupLayout` adds a descriptor-array / resource-table
+  binding entry type, and shaders index `table[slot].tex` using an index passed
+  via `push_uniform` or an instance buffer. CPU goes from re-binding per draw to
+  binding one table per pass.
+- RHI itself does not reserve a hardcoded binding number (such as `binding 7`);
+  individual consumers (like Triggle's M4 plan) can reserve their own slot in
+  their shader seating chart so M4 is additive without renumbering.
+- Vulkan `descriptorIndexing` and `bufferDeviceAddress` stay OFF in base v2 and
+  enable behind an explicit M4 capability flag. There is no global bind-group
+  hash cache.
+- Why SDL defers bindless: WebGPU has no stable bindless yet
+  (`sized-binding-arrays` stepping stone, `bindless` resource tables still
+  open), and Metal Tier 1/2 plus D3D12 tiers force app branching. Targeting
+  Vulkan + WebGPU keeps the extension surface small and explicit.
 - Refs: Vulkan extension + sample: https://docs.vulkan.org/samples/latest/samples/extensions/descriptor_indexing/README.html ;
   Bevy slab demo: https://github.com/bevyengine/bevy/blob/main/examples/shader/shader_material_bindless.rs ;
   production: https://wickedengine.net/2021/04/06/bindless-descriptors/ ,
@@ -279,4 +443,3 @@ pipelines keep working; unsupported combos fail `BadState`, never downgrade.
   https://vkguide.dev/docs/new_vkguide/chapter_4
 - M3 scene/camera/glTF: https://vkguide.dev/docs/new_vkguide/chapter_5 ,
   https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
-

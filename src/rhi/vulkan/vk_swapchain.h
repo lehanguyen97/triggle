@@ -6,6 +6,8 @@
 #include <limits>
 #include <vector>
 
+struct SDL_Window;
+
 namespace rhi::vulkan {
 
 enum class SwapchainAcquireResult {
@@ -16,8 +18,7 @@ enum class SwapchainAcquireResult {
   Fatal,
 };
 
-// Owns color-only swapchain resources. Acquire receives the frame's
-// image-acquired semaphore; render-complete semaphores are owned here per image.
+// Owns a VkSurfaceKHR and its color-only swapchain resources.
 class VulkanSwapchain {
 public:
   explicit VulkanSwapchain(VulkanContext& context);
@@ -28,23 +29,38 @@ public:
   VulkanSwapchain(VulkanSwapchain&&) = delete;
   VulkanSwapchain& operator=(VulkanSwapchain&&) = delete;
 
-  RErr create();
-  RErr resize(uint32_t width, uint32_t height);
+  Error init(SDL_Window* window);
+  Error resize(uint32_t width, uint32_t height);
   SwapchainAcquireResult acquire(VkSemaphore image_acquired_semaphore);
 
-  // The caller must ensure GPU work using these resources has completed.
+  // Caller must ensure GPU work using these resources has completed.
   void shutdown() noexcept;
 
   bool is_suspended() const {
     return suspended_;
   }
+  bool recreate_pending() const {
+    return recreate_pending_;
+  }
+  void mark_recreate_pending() {
+    recreate_pending_ = true;
+  }
+  bool supports_transfer_src() const {
+    return supports_transfer_src_;
+  }
 
   bool has_current_image() const;
+  VkSurfaceKHR surface_handle() const {
+    return surface_;
+  }
   VkSwapchainKHR handle() const {
     return resources_.swapchain;
   }
-  VkFormat format() const {
-    return resources_.image_format;
+  VkFormat vk_format() const {
+    return preferred_vk_format_;
+  }
+  Format rhi_format() const {
+    return preferred_rhi_format_;
   }
   VkExtent2D extent() const {
     return resources_.extent;
@@ -59,16 +75,6 @@ public:
   VkImageView current_image_view() const;
   VkSemaphore current_render_complete_semaphore() const;
 
-  const std::vector<VkImage>& images() const {
-    return resources_.images;
-  }
-  const std::vector<VkImageView>& image_views() const {
-    return resources_.image_views;
-  }
-  const std::vector<VkSemaphore>& render_complete_semaphores() const {
-    return resources_.render_complete_semaphores;
-  }
-
 private:
   static constexpr uint32_t INVALID_IMAGE_INDEX = std::numeric_limits<uint32_t>::max();
 
@@ -82,14 +88,21 @@ private:
   };
 
   static void destroy_resources(VkDevice device, Resources& resources);
-  RErr create_resources(uint32_t width, uint32_t height, VkSwapchainKHR old_swapchain, Resources& resources,
+  Error create_resources(uint32_t width, uint32_t height, VkSwapchainKHR old_swapchain, Resources& resources,
     bool& swapchain_created, bool& should_suspend);
   void suspend() noexcept;
 
   VulkanContext& context_;
+  SDL_Window* window_{nullptr};
+  VkSurfaceKHR surface_{VK_NULL_HANDLE};
+  VkFormat preferred_vk_format_{VK_FORMAT_UNDEFINED};
+  VkColorSpaceKHR preferred_color_space_{VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+  Format preferred_rhi_format_{Format::Undefined};
+  bool supports_transfer_src_{false};
   Resources resources_{};
   uint32_t current_image_index_{INVALID_IMAGE_INDEX};
   bool suspended_{false};
+  bool recreate_pending_{false};
 };
 
 } // namespace rhi::vulkan

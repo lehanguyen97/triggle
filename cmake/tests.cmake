@@ -45,9 +45,18 @@ target_compile_definitions(rhi_vulkan_tests PRIVATE
   SDL_MAIN_HANDLED
   TRIGGLE_TEST_BASELINE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/baselines"
   TRIGGLE_TEST_ARTIFACT_DIR="${CMAKE_CURRENT_BINARY_DIR}/test_artifacts")
+if (APPLE)
+  set_property(TARGET rhi_vulkan_tests APPEND PROPERTY
+    BUILD_RPATH "/usr/local/lib" "${vulkan_sdk}/lib")
+endif()
 add_dependencies(rhi_vulkan_tests quad_shaders)
 
 add_test(NAME rhi_cpu COMMAND rhi_tests)
+add_test(NAME vulkan_headless
+  COMMAND rhi_vulkan_tests --gtest_filter=HeadlessVulkanTest.*)
+set_tests_properties(vulkan_headless PROPERTIES
+  LABELS "vulkan;headless"
+  TIMEOUT 60)
 add_test(NAME shader_artifacts
   COMMAND "${CMAKE_COMMAND}"
     "-DINPUT_JSON=${quad_reflection_json}"
@@ -84,7 +93,7 @@ if (TRIGGLE_VULKAN_TEST_ICD AND EXISTS "${TRIGGLE_VULKAN_TEST_ICD}")
   message(STATUS "Lavapipe Vulkan test ICD: ${TRIGGLE_VULKAN_TEST_ICD}")
   add_test(NAME vulkan_software COMMAND rhi_vulkan_tests)
   set_tests_properties(vulkan_software PROPERTIES
-    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;VK_ICD_FILENAMES=${TRIGGLE_VULKAN_TEST_ICD}"
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;VK_ICD_FILENAMES=${TRIGGLE_VULKAN_TEST_ICD};TRIGGLE_STRICT_BASELINE=1"
     LABELS "vulkan;software"
     TIMEOUT 60)
 
@@ -93,7 +102,7 @@ if (TRIGGLE_VULKAN_TEST_ICD AND EXISTS "${TRIGGLE_VULKAN_TEST_ICD}")
     --test-size 320x240
     --frames 3)
   set_tests_properties(vulkan_app_triangle PROPERTIES
-    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;VK_ICD_FILENAMES=${TRIGGLE_VULKAN_TEST_ICD}"
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;VK_ICD_FILENAMES=${TRIGGLE_VULKAN_TEST_ICD};TRIGGLE_STRICT_BASELINE=1"
     LABELS "vulkan;software"
     TIMEOUT 60)
 
@@ -104,7 +113,7 @@ if (TRIGGLE_VULKAN_TEST_ICD AND EXISTS "${TRIGGLE_VULKAN_TEST_ICD}")
     --test-zero-resize
     --frames 7)
   set_tests_properties(vulkan_app_resize PROPERTIES
-    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;VK_ICD_FILENAMES=${TRIGGLE_VULKAN_TEST_ICD}"
+    ENVIRONMENT "SDL_VIDEODRIVER=offscreen;VK_ICD_FILENAMES=${TRIGGLE_VULKAN_TEST_ICD};TRIGGLE_STRICT_BASELINE=1"
     LABELS "vulkan;software"
     TIMEOUT 60)
 else()

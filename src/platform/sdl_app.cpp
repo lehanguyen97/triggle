@@ -3,6 +3,7 @@
 #include "platform/app_events.h"
 
 #include <string>
+#include <string_view>
 
 namespace {
 constexpr double FIXED_DT = 1.0 / 60.0;
@@ -11,12 +12,7 @@ constexpr double RENDER_PACE_TOLERANCE = 0.001;
 constexpr double NS_TO_SECONDS = 1e-9;
 } // namespace
 
-// Shared SdlApp method bodies: the backend-agnostic frame gate, resize flow,
-// event handling, and acquire/submit/present sequence. Platform forks live in
-// the seams implemented by sdl_app_native.cpp and sdl_app_web.cpp.
-
-SdlApp::SdlApp(Device& device_ref, const char* device_tag_value, const RShaderBlob& shader_blob_value)
-    : device(device_ref), device_tag(device_tag_value), shader_blob(shader_blob_value) {}
+SdlApp::SdlApp(const char* device_tag_value) : device_tag(device_tag_value) {}
 
 bool SdlApp::initialize(int argc, char* argv[]) {
   std::string parse_error;
@@ -35,40 +31,90 @@ bool SdlApp::initialize(int argc, char* argv[]) {
     return false;
   }
 
-  device_init_attempted = true;
-  if (!log_device_rerr("::init", device.init(window))) {
+  rhi::DeviceDesc desc{};
+#ifndef NDEBUG
+  desc.enable_validation = true;
+#else
+  desc.enable_validation = false;
+#endif
+  configure_device_desc(desc);
+  boot_failed = false;
+  boot_error = rhi::Error::Ok;
+  boot_error_message.clear();
+
+  bootstrap = rhi::create_device_async(
+    desc,
+    [this](std::unique_ptr<rhi::Device> ready_device) { device = std::move(ready_device); },
+    [this](rhi::Error err, std::string_view message) {
+      boot_failed = true;
+      boot_error = err;
+      boot_error_message.assign(message.data(), message.size());
+    });
+
+  if (boot_failed) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s initialization failed (%d): %s", device_tag,
+      static_cast<int32_t>(boot_error), boot_error_message.c_str());
+    on_device_failed();
     return false;
   }
-  device_initialized = true;
-  if (device.state() == RDeviceState::Ready) {
-    return create_renderer();
+  if (device) {
+    return finish_boot();
   }
   return true;
 }
 
 SDL_AppResult SdlApp::iterate() {
-  device.tick();
+  return (this->*tick_fn)();
+}
+
+SDL_AppResult SdlApp::tick_boot() {
+  if (bootstrap) {
+    rhi::poll_bootstrap(bootstrap);
+  }
+  if (boot_failed) {
+    if (bootstrap) {
+      rhi::destroy_bootstrap(bootstrap);
+      bootstrap = nullptr;
+    }
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s initialization failed (%d): %s", device_tag,
+      static_cast<int32_t>(boot_error), boot_error_message.c_str());
+    on_device_failed();
+    return SDL_APP_FAILURE;
+  }
+  if (!device) {
+    return SDL_APP_CONTINUE;
+  }
+  if (!finish_boot()) {
+    return SDL_APP_FAILURE;
+  }
+  return SDL_APP_CONTINUE;
+}
+
+bool SdlApp::finish_boot() {
+  if (bootstrap) {
+    rhi::destroy_bootstrap(bootstrap);
+    bootstrap = nullptr;
+  }
+
+  surface = device->create_surface(window);
+  if (!surface) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s::create_surface failed", device_tag);
+    return false;
+  }
+  if (!renderer.create(*device, device->surface_format(surface))) {
+    return false;
+  }
+
+  // Flip the frame loop pointer once boot succeeds so tick_frame runs without readiness guards.
+  tick_fn = &SdlApp::tick_frame;
+  return true;
+}
+
+SDL_AppResult SdlApp::tick_frame() {
+  device->tick();
 
   if (options.frame_limit && frame_iterations >= *options.frame_limit) {
     return frame_limit_result();
-  }
-
-  switch (device.state()) {
-  case RDeviceState::Failed:
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s failed to initialize", device_tag);
-    on_device_failed();
-    return SDL_APP_FAILURE;
-  case RDeviceState::Idle:
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s is not initialized", device_tag);
-    return SDL_APP_FAILURE;
-  case RDeviceState::Pending:
-    return SDL_APP_CONTINUE;
-  case RDeviceState::Ready:
-    break;
-  }
-
-  if (!renderer_created && !create_renderer()) {
-    return SDL_APP_FAILURE;
   }
 
   const uint64_t now_ns = SDL_GetTicksNS();
@@ -147,13 +193,18 @@ SDL_AppResult SdlApp::handle_event(SDL_Event* event) {
 }
 
 void SdlApp::shutdown() {
-  if (device_initialized) {
-    renderer.destroy(device);
-    device_initialized = false;
+  if (bootstrap) {
+    rhi::destroy_bootstrap(bootstrap);
+    bootstrap = nullptr;
   }
-  if (device_init_attempted) {
-    shutdown_device();
-    device_init_attempted = false;
+  if (device) {
+    before_device_destroy();
+    renderer.destroy(*device);
+    if (surface) {
+      device->destroy(surface);
+      surface = {};
+    }
+    device.reset();
   }
   if (window) {
     SDL_DestroyWindow(window);
@@ -164,26 +215,17 @@ void SdlApp::shutdown() {
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
     video_initialized = false;
   }
-  renderer_created = false;
+  tick_fn = &SdlApp::tick_boot;
   has_last_tick = false;
   last_tick_ns = 0;
   sim_accumulator = 0.0;
   render_accumulator = 0.0;
 }
 
-bool SdlApp::create_renderer() {
-  if (!renderer.create(device, shader_blob)) {
-    return false;
-  }
-  renderer_created = true;
-  return true;
-}
-
 bool SdlApp::set_window_size(const TestSize& size) {
   if (!SDL_SetWindowSize(window, static_cast<int>(size.width), static_cast<int>(size.height))) {
     return app_log::log_sdl_failure("SDL_SetWindowSize");
   }
-  // Mirror the resize event so the next iteration takes the pending path.
   resize_pending = true;
   return true;
 }
@@ -199,7 +241,7 @@ bool SdlApp::resize_to_pixels(int width, int height) {
   const bool positive_size = width > 0 && height > 0;
   const uint32_t resize_width = positive_size ? static_cast<uint32_t>(width) : 0;
   const uint32_t resize_height = positive_size ? static_cast<uint32_t>(height) : 0;
-  if (!log_device_rerr("::resize", device.resize(resize_width, resize_height))) {
+  if (!log_device_error("::resize_surface", device->resize_surface(surface, resize_width, resize_height))) {
     return false;
   }
   resize_pending = !positive_size;
@@ -209,8 +251,8 @@ bool SdlApp::resize_to_pixels(int width, int height) {
   return true;
 }
 
-bool SdlApp::log_device_rerr(const char* operation, RErr result) const {
-  if (result == RErr::Ok) {
+bool SdlApp::log_device_error(const char* operation, rhi::Error result) const {
+  if (result == rhi::Error::Ok) {
     return true;
   }
   SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s%s failed: %d", device_tag, operation, static_cast<int32_t>(result));
@@ -218,15 +260,15 @@ bool SdlApp::log_device_rerr(const char* operation, RErr result) const {
 }
 
 SdlApp::FrameResult SdlApp::render_frame() {
-  Cmd* cmd = device.acquire_cmd();
+  rhi::CommandBuffer* cmd = device->acquire_command_buffer();
   if (!cmd) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "acquire_cmd failed");
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "acquire_command_buffer failed");
     return FrameResult::Failed;
   }
 
-  RTextureHandle swapchain{};
-  if (!device.acquire_swapchain(&swapchain)) {
-    if (!log_device_rerr("::cancel", device.cancel(cmd))) {
+  const rhi::SwapchainImage swapchain = cmd->acquire_swapchain(surface);
+  if (!swapchain) {
+    if (!log_device_error("::cancel", device->cancel(cmd))) {
       return FrameResult::Failed;
     }
     int width = 0;
@@ -240,14 +282,19 @@ SdlApp::FrameResult SdlApp::render_frame() {
     return FrameResult::Skipped;
   }
 
-  renderer.record_frame(*cmd, swapchain);
-  if (!log_device_rerr("::submit", device.submit(cmd))) {
+  renderer.record_frame(*cmd, swapchain.texture);
+  if (!before_submit(*cmd, swapchain)) {
+    (void)device->cancel(cmd);
     return FrameResult::Failed;
   }
-  if (!after_submit()) {
+  const rhi::Fence fence = device->submit(cmd);
+  if (!fence) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s::submit failed", device_tag);
     return FrameResult::Failed;
   }
-  if (!log_device_rerr("::present", device.present())) {
+  const bool post_ok = after_submit();
+  device->release(fence);
+  if (!post_ok) {
     return FrameResult::Failed;
   }
   after_present();

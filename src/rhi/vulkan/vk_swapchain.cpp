@@ -1,6 +1,7 @@
 #include "vk_swapchain.h"
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
 #include <array>
@@ -34,11 +35,26 @@ bool query_window_state(SDL_Window* window, WindowState& state) {
   return true;
 }
 
-RErr map_result(VulkanContext& context, VkResult result) {
+Error map_result(VulkanContext& context, VkResult result) {
   if (result == VK_ERROR_DEVICE_LOST) {
     context.mark_device_lost();
   }
-  return vk_result_to_r_err(result);
+  return vk_result_to_error(result);
+}
+
+Format vk_format_to_rhi(VkFormat format) {
+  switch (format) {
+  case VK_FORMAT_B8G8R8A8_SRGB:
+    return Format::BGRA8_SRGB;
+  case VK_FORMAT_R8G8B8A8_SRGB:
+    return Format::RGBA8_SRGB;
+  case VK_FORMAT_B8G8R8A8_UNORM:
+    return Format::BGRA8_UNORM;
+  case VK_FORMAT_R8G8B8A8_UNORM:
+    return Format::RGBA8_UNORM;
+  default:
+    return Format::Undefined;
+  }
 }
 
 bool choose_extent(const VkSurfaceCapabilitiesKHR& capabilities, uint32_t requested_width, uint32_t requested_height,
@@ -64,7 +80,6 @@ bool choose_image_count(const VkSurfaceCapabilitiesKHR& capabilities, uint32_t& 
   if (capabilities.minImageCount == 0) {
     return false;
   }
-
   image_count = capabilities.minImageCount;
   if (image_count < UINT32_MAX) {
     ++image_count;
@@ -79,7 +94,6 @@ bool choose_pre_transform(const VkSurfaceCapabilitiesKHR& capabilities, VkSurfac
   const auto is_supported = [&capabilities](VkSurfaceTransformFlagBitsKHR candidate) {
     return (static_cast<uint32_t>(capabilities.supportedTransforms) & static_cast<uint32_t>(candidate)) != 0;
   };
-
   if (is_supported(capabilities.currentTransform)) {
     transform = capabilities.currentTransform;
     return true;
@@ -115,35 +129,36 @@ bool choose_composite_alpha(const VkSurfaceCapabilitiesKHR& capabilities, VkComp
   return false;
 }
 
-RErr choose_format(VulkanContext& context, VkFormat& image_format, VkColorSpaceKHR& color_space) {
+Error choose_format(VulkanContext& context, VkSurfaceKHR surface, VkFormat& image_format,
+  VkColorSpaceKHR& color_space) {
   uint32_t format_count = 0;
-  VkResult result =
-    vkGetPhysicalDeviceSurfaceFormatsKHR(context.physical_device, context.surface, &format_count, nullptr);
+  VkResult result = vkGetPhysicalDeviceSurfaceFormatsKHR(context.physical_device, surface, &format_count, nullptr);
   if (result != VK_SUCCESS) {
     return map_result(context, result);
   }
   if (format_count == 0) {
-    return RErr::BadState;
+    return Error::Unsupported;
   }
 
   std::vector<VkSurfaceFormatKHR> formats(format_count);
-  result =
-    vkGetPhysicalDeviceSurfaceFormatsKHR(context.physical_device, context.surface, &format_count, formats.data());
+  result = vkGetPhysicalDeviceSurfaceFormatsKHR(context.physical_device, surface, &format_count, formats.data());
   if (result != VK_SUCCESS) {
     return map_result(context, result);
   }
   formats.resize(format_count);
 
-  constexpr std::array<VkFormat, 2> preferred_formats = {
+  constexpr std::array<VkFormat, 4> preferred_formats = {
     VK_FORMAT_B8G8R8A8_SRGB,
     VK_FORMAT_R8G8B8A8_SRGB,
+    VK_FORMAT_B8G8R8A8_UNORM,
+    VK_FORMAT_R8G8B8A8_UNORM,
   };
-  for (VkFormat preferred_format : preferred_formats) {
+  for (VkFormat preferred : preferred_formats) {
     for (const VkSurfaceFormatKHR& surface_format : formats) {
-      if (surface_format.format == preferred_format && surface_format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-        image_format = preferred_format;
+      if (surface_format.format == preferred && surface_format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+        image_format = preferred;
         color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-        return RErr::Ok;
+        return Error::Ok;
       }
     }
   }
@@ -158,26 +173,24 @@ RErr choose_format(VulkanContext& context, VkFormat& image_format, VkColorSpaceK
     if ((properties.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0) {
       image_format = VK_FORMAT_R8G8B8A8_SRGB;
       color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-      return RErr::Ok;
+      return Error::Ok;
     }
   }
-  return RErr::BadState;
+  return Error::Unsupported;
 }
 
-RErr validate_fifo_present_mode(VulkanContext& context) {
+Error validate_fifo_present_mode(VulkanContext& context, VkSurfaceKHR surface) {
   uint32_t mode_count = 0;
-  VkResult result =
-    vkGetPhysicalDeviceSurfacePresentModesKHR(context.physical_device, context.surface, &mode_count, nullptr);
+  VkResult result = vkGetPhysicalDeviceSurfacePresentModesKHR(context.physical_device, surface, &mode_count, nullptr);
   if (result != VK_SUCCESS) {
     return map_result(context, result);
   }
   if (mode_count == 0) {
-    return RErr::BadState;
+    return Error::Unsupported;
   }
 
   std::vector<VkPresentModeKHR> modes(mode_count);
-  result =
-    vkGetPhysicalDeviceSurfacePresentModesKHR(context.physical_device, context.surface, &mode_count, modes.data());
+  result = vkGetPhysicalDeviceSurfacePresentModesKHR(context.physical_device, surface, &mode_count, modes.data());
   if (result != VK_SUCCESS) {
     return map_result(context, result);
   }
@@ -185,10 +198,10 @@ RErr validate_fifo_present_mode(VulkanContext& context) {
 
   for (VkPresentModeKHR mode : modes) {
     if (mode == VK_PRESENT_MODE_FIFO_KHR) {
-      return RErr::Ok;
+      return Error::Ok;
     }
   }
-  return RErr::BadState;
+  return Error::Unsupported;
 }
 
 } // namespace
@@ -212,73 +225,79 @@ void VulkanSwapchain::destroy_resources(VkDevice device, Resources& resources) {
   resources = {};
 }
 
-RErr VulkanSwapchain::create_resources(uint32_t width, uint32_t height, VkSwapchainKHR old_swapchain,
+Error VulkanSwapchain::create_resources(uint32_t width, uint32_t height, VkSwapchainKHR old_swapchain,
   Resources& resources, bool& swapchain_created, bool& should_suspend) {
-  VulkanContext& context = context_;
   swapchain_created = false;
   should_suspend = false;
 
   VkSurfaceCapabilitiesKHR capabilities{};
-  VkResult result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context.physical_device, context.surface, &capabilities);
+  VkResult result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context_.physical_device, surface_, &capabilities);
   if (result != VK_SUCCESS) {
-    return map_result(context, result);
+    return map_result(context_, result);
   }
 
   if (!choose_extent(capabilities, width, height, resources.extent)) {
-    return RErr::BadState;
+    return Error::BadState;
   }
   if (resources.extent.width == 0 || resources.extent.height == 0) {
     should_suspend = true;
-    return RErr::Ok;
+    return Error::Ok;
   }
   if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0) {
-    return RErr::BadState;
-  }
-  VkImageUsageFlags image_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-  if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0) {
-    image_usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    return Error::Unsupported;
   }
 
-  VkColorSpaceKHR color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-  RErr format_result = choose_format(context, resources.image_format, color_space);
-  if (format_result != RErr::Ok) {
-    return format_result;
+  VkImageUsageFlags image_usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  supports_transfer_src_ = false;
+  if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0) {
+    VkFormatProperties fmt_props{};
+    vkGetPhysicalDeviceFormatProperties(context_.physical_device, preferred_vk_format_, &fmt_props);
+    if ((fmt_props.optimalTilingFeatures & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) != 0) {
+      image_usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+      supports_transfer_src_ = true;
+    }
   }
+
+  resources.image_format = preferred_vk_format_;
 
   VkSurfaceTransformFlagBitsKHR pre_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
   if (!choose_pre_transform(capabilities, pre_transform)) {
-    return RErr::BadState;
+    return Error::BadState;
   }
   VkCompositeAlphaFlagBitsKHR composite_alpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
   if (!choose_composite_alpha(capabilities, composite_alpha)) {
-    return RErr::BadState;
+    return Error::BadState;
   }
   uint32_t requested_image_count = 0;
   if (!choose_image_count(capabilities, requested_image_count)) {
-    return RErr::BadState;
+    return Error::BadState;
   }
-  RErr present_mode_result = validate_fifo_present_mode(context);
-  if (present_mode_result != RErr::Ok) {
+  const Error present_mode_result = validate_fifo_present_mode(context_, surface_);
+  if (present_mode_result != Error::Ok) {
     return present_mode_result;
   }
 
   if (old_swapchain != VK_NULL_HANDLE) {
-    result = vkDeviceWaitIdle(context.device);
+    result = vkDeviceWaitIdle(context_.device);
     if (result != VK_SUCCESS) {
-      return map_result(context, result);
+      return map_result(context_, result);
     }
   }
 
   VkSwapchainCreateInfoKHR swapchain_ci{
     .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
-    .surface = context.surface,
+    .pNext = nullptr,
+    .flags = 0,
+    .surface = surface_,
     .minImageCount = requested_image_count,
     .imageFormat = resources.image_format,
-    .imageColorSpace = color_space,
+    .imageColorSpace = preferred_color_space_,
     .imageExtent = resources.extent,
     .imageArrayLayers = 1,
     .imageUsage = image_usage,
     .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    .queueFamilyIndexCount = 0,
+    .pQueueFamilyIndices = nullptr,
     .preTransform = pre_transform,
     .compositeAlpha = composite_alpha,
     .presentMode = VK_PRESENT_MODE_FIFO_KHR,
@@ -286,25 +305,25 @@ RErr VulkanSwapchain::create_resources(uint32_t width, uint32_t height, VkSwapch
     .oldSwapchain = old_swapchain,
   };
   VkSwapchainKHR new_swapchain = VK_NULL_HANDLE;
-  result = vkCreateSwapchainKHR(context.device, &swapchain_ci, nullptr, &new_swapchain);
+  result = vkCreateSwapchainKHR(context_.device, &swapchain_ci, nullptr, &new_swapchain);
   if (result != VK_SUCCESS) {
-    return map_result(context, result);
+    return map_result(context_, result);
   }
   resources.swapchain = new_swapchain;
   swapchain_created = true;
 
   uint32_t image_count = 0;
-  result = vkGetSwapchainImagesKHR(context.device, resources.swapchain, &image_count, nullptr);
+  result = vkGetSwapchainImagesKHR(context_.device, resources.swapchain, &image_count, nullptr);
   if (result != VK_SUCCESS) {
-    return map_result(context, result);
+    return map_result(context_, result);
   }
   if (image_count == 0) {
-    return RErr::BadState;
+    return Error::BadState;
   }
   resources.images.resize(image_count);
-  result = vkGetSwapchainImagesKHR(context.device, resources.swapchain, &image_count, resources.images.data());
+  result = vkGetSwapchainImagesKHR(context_.device, resources.swapchain, &image_count, resources.images.data());
   if (result != VK_SUCCESS) {
-    return map_result(context, result);
+    return map_result(context_, result);
   }
   resources.images.resize(image_count);
 
@@ -312,32 +331,39 @@ RErr VulkanSwapchain::create_resources(uint32_t width, uint32_t height, VkSwapch
   for (uint32_t index = 0; index < image_count; ++index) {
     VkImageViewCreateInfo view_ci{
       .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
       .image = resources.images[index],
       .viewType = VK_IMAGE_VIEW_TYPE_2D,
       .format = resources.image_format,
+      .components{},
       .subresourceRange{
         .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .baseMipLevel = 0,
         .levelCount = 1,
+        .baseArrayLayer = 0,
         .layerCount = 1,
       },
     };
-    result = vkCreateImageView(context.device, &view_ci, nullptr, &resources.image_views[index]);
+    result = vkCreateImageView(context_.device, &view_ci, nullptr, &resources.image_views[index]);
     if (result != VK_SUCCESS) {
-      return map_result(context, result);
+      return map_result(context_, result);
     }
   }
 
   VkSemaphoreCreateInfo semaphore_ci{
     .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+    .pNext = nullptr,
+    .flags = 0,
   };
   resources.render_complete_semaphores.resize(image_count);
   for (VkSemaphore& semaphore : resources.render_complete_semaphores) {
-    result = vkCreateSemaphore(context.device, &semaphore_ci, nullptr, &semaphore);
+    result = vkCreateSemaphore(context_.device, &semaphore_ci, nullptr, &semaphore);
     if (result != VK_SUCCESS) {
-      return map_result(context, result);
+      return map_result(context_, result);
     }
   }
-  return RErr::Ok;
+  return Error::Ok;
 }
 
 VulkanSwapchain::VulkanSwapchain(VulkanContext& context) : context_(context) {}
@@ -346,47 +372,92 @@ VulkanSwapchain::~VulkanSwapchain() {
   shutdown();
 }
 
-RErr VulkanSwapchain::create() {
+Error VulkanSwapchain::init(SDL_Window* sdl_window) {
   if (context_.is_lost()) {
-    return RErr::DeviceLost;
+    return Error::DeviceLost;
   }
-  if (!context_.is_initialized() || context_.window == nullptr) {
-    return RErr::BadState;
+  if (!context_.is_initialized() || !context_.surface_extensions_enabled || !context_.swapchain_extension_enabled ||
+    sdl_window == nullptr || surface_ != VK_NULL_HANDLE) {
+    return Error::BadState;
   }
 
-  WindowState state;
-  if (!query_window_state(context_.window, state)) {
-    return RErr::BadState;
+  VkSurfaceKHR new_surface = VK_NULL_HANDLE;
+  if (!SDL_Vulkan_CreateSurface(sdl_window, context_.instance, nullptr, &new_surface)) {
+    return Error::BadState;
   }
-  return resize(state.width, state.height);
+
+  VkBool32 present_supported = VK_FALSE;
+  const VkResult support_result = vkGetPhysicalDeviceSurfaceSupportKHR(context_.physical_device, context_.queue_family,
+    new_surface, &present_supported);
+  if (support_result != VK_SUCCESS || present_supported != VK_TRUE) {
+    SDL_Vulkan_DestroySurface(context_.instance, new_surface, nullptr);
+    return support_result != VK_SUCCESS ? map_result(context_, support_result) : Error::Unsupported;
+  }
+
+  VkFormat format = VK_FORMAT_UNDEFINED;
+  VkColorSpaceKHR color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+  const Error format_err = choose_format(context_, new_surface, format, color_space);
+  if (format_err != Error::Ok) {
+    SDL_Vulkan_DestroySurface(context_.instance, new_surface, nullptr);
+    return format_err;
+  }
+
+  const Format rhi_fmt = vk_format_to_rhi(format);
+  if (rhi_fmt == Format::Undefined) {
+    SDL_Vulkan_DestroySurface(context_.instance, new_surface, nullptr);
+    return Error::Unsupported;
+  }
+
+  window_ = sdl_window;
+  surface_ = new_surface;
+  preferred_vk_format_ = format;
+  preferred_color_space_ = color_space;
+  preferred_rhi_format_ = rhi_fmt;
+
+  WindowState state;
+  if (!query_window_state(window_, state)) {
+    shutdown();
+    return Error::BadState;
+  }
+
+  const Error resize_err = resize(state.width, state.height);
+  if (resize_err != Error::Ok) {
+    shutdown();
+    return resize_err;
+  }
+  return Error::Ok;
 }
 
-RErr VulkanSwapchain::resize(uint32_t width, uint32_t height) {
+Error VulkanSwapchain::resize(uint32_t width, uint32_t height) {
   if (context_.is_lost()) {
-    return RErr::DeviceLost;
+    return Error::DeviceLost;
   }
   if (!context_.is_initialized() || context_.device == VK_NULL_HANDLE || context_.physical_device == VK_NULL_HANDLE ||
-    context_.surface == VK_NULL_HANDLE || context_.window == nullptr) {
-    return RErr::BadState;
+    surface_ == VK_NULL_HANDLE || window_ == nullptr) {
+    return Error::BadState;
   }
 
   WindowState state;
-  if (!query_window_state(context_.window, state)) {
-    return RErr::BadState;
+  if (!query_window_state(window_, state)) {
+    return Error::BadState;
   }
   if (state.hidden || state.width == 0 || state.height == 0 || width == 0 || height == 0) {
     suspend();
-    return RErr::Ok;
+    recreate_pending_ = false;
+    return Error::Ok;
   }
+
   Resources replacement;
   bool swapchain_created = false;
   bool should_suspend = false;
-  RErr result = create_resources(width, height, resources_.swapchain, replacement, swapchain_created, should_suspend);
+  const Error result =
+    create_resources(width, height, resources_.swapchain, replacement, swapchain_created, should_suspend);
   if (should_suspend) {
     suspend();
-    return RErr::Ok;
+    recreate_pending_ = false;
+    return Error::Ok;
   }
-  if (result != RErr::Ok) {
+  if (result != Error::Ok) {
     if (swapchain_created) {
       destroy_resources(context_.device, resources_);
       resources_ = std::move(replacement);
@@ -401,7 +472,8 @@ RErr VulkanSwapchain::resize(uint32_t width, uint32_t height) {
   replacement = {};
   current_image_index_ = INVALID_IMAGE_INDEX;
   suspended_ = false;
-  return RErr::Ok;
+  recreate_pending_ = false;
+  return Error::Ok;
 }
 
 SwapchainAcquireResult VulkanSwapchain::acquire(VkSemaphore image_acquired_semaphore) {
@@ -409,45 +481,42 @@ SwapchainAcquireResult VulkanSwapchain::acquire(VkSemaphore image_acquired_semap
   if (context_.is_lost()) {
     return SwapchainAcquireResult::Fatal;
   }
-  if (!context_.is_initialized() || context_.device == VK_NULL_HANDLE || context_.surface == VK_NULL_HANDLE ||
-    context_.window == nullptr || image_acquired_semaphore == VK_NULL_HANDLE) {
+  if (!context_.is_initialized() || context_.device == VK_NULL_HANDLE || surface_ == VK_NULL_HANDLE ||
+    window_ == nullptr || image_acquired_semaphore == VK_NULL_HANDLE) {
     return SwapchainAcquireResult::Fatal;
   }
 
   WindowState state;
-  if (!query_window_state(context_.window, state)) {
+  if (!query_window_state(window_, state)) {
     return SwapchainAcquireResult::Fatal;
   }
   if (state.hidden || state.width == 0 || state.height == 0) {
     suspend();
     return SwapchainAcquireResult::Suspended;
   }
-  if (suspended_ || resources_.swapchain == VK_NULL_HANDLE) {
+  if (suspended_ || recreate_pending_ || resources_.swapchain == VK_NULL_HANDLE) {
     return SwapchainAcquireResult::OutOfDate;
   }
 
   uint32_t image_index = 0;
-  VkResult result = vkAcquireNextImageKHR(context_.device, resources_.swapchain, UINT64_MAX, image_acquired_semaphore,
-    VK_NULL_HANDLE, &image_index);
+  const VkResult result = vkAcquireNextImageKHR(context_.device, resources_.swapchain, UINT64_MAX,
+    image_acquired_semaphore, VK_NULL_HANDLE, &image_index);
   if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
     if (image_index >= resources_.images.size() || image_index >= resources_.image_views.size() ||
-      image_index >= resources_.render_complete_semaphores.size() || resources_.images[image_index] == VK_NULL_HANDLE ||
-      resources_.image_views[image_index] == VK_NULL_HANDLE ||
+      image_index >= resources_.render_complete_semaphores.size() ||
+      resources_.images[image_index] == VK_NULL_HANDLE || resources_.image_views[image_index] == VK_NULL_HANDLE ||
       resources_.render_complete_semaphores[image_index] == VK_NULL_HANDLE) {
       return SwapchainAcquireResult::Fatal;
     }
     current_image_index_ = image_index;
-#if defined(TRIGGLE_VULKAN_DEBUG) && TRIGGLE_VULKAN_DEBUG == 1
     if (result == VK_SUBOPTIMAL_KHR) {
-      SDL_Log("RHI acquire suboptimal");
+      recreate_pending_ = true;
+      return SwapchainAcquireResult::Suboptimal;
     }
-#endif
-    return result == VK_SUCCESS ? SwapchainAcquireResult::Success : SwapchainAcquireResult::Suboptimal;
+    return SwapchainAcquireResult::Success;
   }
   if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-#if defined(TRIGGLE_VULKAN_DEBUG) && TRIGGLE_VULKAN_DEBUG == 1
-    SDL_Log("RHI acquire out-of-date");
-#endif
+    recreate_pending_ = true;
     return SwapchainAcquireResult::OutOfDate;
   }
   if (result == VK_ERROR_DEVICE_LOST) {
@@ -458,8 +527,17 @@ SwapchainAcquireResult VulkanSwapchain::acquire(VkSemaphore image_acquired_semap
 
 void VulkanSwapchain::shutdown() noexcept {
   destroy_resources(context_.device, resources_);
+  if (surface_ != VK_NULL_HANDLE && context_.instance != VK_NULL_HANDLE) {
+    SDL_Vulkan_DestroySurface(context_.instance, surface_, nullptr);
+    surface_ = VK_NULL_HANDLE;
+  }
+  window_ = nullptr;
+  preferred_vk_format_ = VK_FORMAT_UNDEFINED;
+  preferred_rhi_format_ = Format::Undefined;
+  supports_transfer_src_ = false;
   current_image_index_ = INVALID_IMAGE_INDEX;
   suspended_ = false;
+  recreate_pending_ = false;
 }
 
 void VulkanSwapchain::suspend() noexcept {

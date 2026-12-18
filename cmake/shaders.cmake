@@ -27,23 +27,23 @@ add_custom_command(
   COMMENT "Compiling quad.slang to WGSL"
   VERBATIM)
 
+set(shader_wgsl_embed_script "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_quad_wgsl.cmake")
+set(quad_wgsl_header "${shader_output_dir}/quad_wgsl.h")
+
+add_custom_command(
+  OUTPUT "${quad_wgsl_header}"
+  COMMAND "${CMAKE_COMMAND}"
+    "-DINPUT_WGSL=${quad_wgsl}"
+    "-DOUTPUT_HEADER=${quad_wgsl_header}"
+    -P "${shader_wgsl_embed_script}"
+  DEPENDS
+    "${quad_wgsl}"
+    "${shader_wgsl_embed_script}"
+  COMMENT "Embedding quad WGSL"
+  VERBATIM)
+
 if (EMSCRIPTEN)
   set(shader_backend_lib rhi_webgpu)
-  set(shader_wgsl_embed_script "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_quad_wgsl.cmake")
-  set(quad_wgsl_header "${shader_output_dir}/quad_wgsl.h")
-
-  add_custom_command(
-    OUTPUT "${quad_wgsl_header}"
-    COMMAND "${CMAKE_COMMAND}"
-      "-DINPUT_WGSL=${quad_wgsl}"
-      "-DOUTPUT_HEADER=${quad_wgsl_header}"
-      -P "${shader_wgsl_embed_script}"
-    DEPENDS
-      "${quad_wgsl}"
-      "${shader_wgsl_embed_script}"
-    COMMENT "Embedding quad WGSL"
-    VERBATIM)
-
   set(quad_shader_deps "${quad_wgsl}" "${quad_wgsl_header}")
 else()
   set(shader_backend_lib rhi_vulkan)
@@ -84,7 +84,7 @@ else()
     COMMENT "Validating and embedding quad SPIR-V"
     VERBATIM)
 
-  set(quad_shader_deps "${quad_spv}" "${quad_wgsl}" "${quad_reflection_json}" "${quad_spv_header}")
+  set(quad_shader_deps "${quad_spv}" "${quad_wgsl}" "${quad_wgsl_header}" "${quad_reflection_json}" "${quad_spv_header}")
 endif()
 
 add_custom_target(quad_shaders

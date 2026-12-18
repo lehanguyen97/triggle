@@ -2,29 +2,20 @@
 
 #include "rhi/rhi.h"
 
-// M1 triangle scene renderer: owns the GPU resources backing the shared
-// triangle_scene geometry and encodes one clear+draw pass per frame. The
-// application owns the device lifecycle and the acquire/submit/present flow;
-// this class only creates, records, and destroys. Backend-agnostic: all
-// device access goes through the RHI Device interface.
 class TriangleRenderer {
 public:
-  // Creates buffers, bind group, shader, and pipeline from the
-  // platform-provided shader blob (SPIR-V natively, WGSL on web). On
-  // failure partial handles stay null; destroy() remains safe to call.
-  bool create(Device& device, const RShaderBlob& shader_blob);
-  // Destroys all created handles in reverse creation order; null-safe.
-  void destroy(Device& device);
-  // Encodes the color pass for `swapchain` into `cmd`: clear, bind, draw.
-  void record_frame(Cmd& cmd, RTextureHandle swapchain) const;
+  // On failure partial handles stay null; destroy() remains safe to call.
+  // Passing an active upload_cmd encodes buffer uploads onto it without acquiring a second command buffer.
+  bool create(rhi::Device& device, rhi::Format color_format, rhi::CommandBuffer* upload_cmd = nullptr);
+  void destroy(rhi::Device& device);
+  void record_frame(rhi::CommandBuffer& cmd, rhi::Texture target) const;
 
 private:
-  template <typename Tag> void destroy_handle(Device& device, RHandle<Tag>& handle, const char* name);
-
-  RBufferHandle vertex_buffer{};
-  RBufferHandle index_buffer{};
-  RBufferHandle global_uniform_buffer{};
-  RGroupHandle global_group{};
-  RShaderHandle shader{};
-  RPipelineHandle pipeline{};
+  rhi::Buffer vertex_buffer{};
+  rhi::Buffer index_buffer{};
+  rhi::Buffer global_uniform_buffer{};
+  rhi::BindGroupLayout global_layout{};
+  rhi::BindGroup global_group{};
+  rhi::Shader shader{};
+  rhi::GraphicsPipeline pipeline{};
 };

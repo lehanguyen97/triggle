@@ -3,13 +3,12 @@
 #include "vk_common.h"
 
 #include <cstdint>
-
-struct SDL_Window;
+#include <string>
 
 namespace rhi::vulkan {
 
-// Owns the Vulkan instance, surface, device, queue, and VMA allocator. The SDL
-// window and Vulkan loader remain owned by the platform layer.
+// Owns the Vulkan instance, physical/logical device, queue, and VMA allocator.
+// Surfaces are decoupled and owned per Surface handle.
 class VulkanContext {
 public:
   VulkanContext() = default;
@@ -20,17 +19,15 @@ public:
   VulkanContext(VulkanContext&&) = delete;
   VulkanContext& operator=(VulkanContext&&) = delete;
 
-  RErr init(SDL_Window* sdl_window);
+  Error init(const DeviceDesc& desc, std::string& error_message);
   void shutdown() noexcept;
 
   bool is_initialized() const {
     return initialized_;
   }
-
   bool is_lost() const {
     return lost_;
   }
-
   void mark_device_lost() noexcept {
     lost_ = true;
   }
@@ -40,9 +37,13 @@ public:
   VkDevice device{VK_NULL_HANDLE};
   VkQueue queue{VK_NULL_HANDLE};
   uint32_t queue_family{0};
-  VkSurfaceKHR surface{VK_NULL_HANDLE};
   VmaAllocator allocator{VK_NULL_HANDLE};
-  SDL_Window* window{nullptr};
+
+  bool surface_extensions_enabled{false};
+  bool swapchain_extension_enabled{false};
+  bool anisotropy_enabled{false};
+  bool fill_mode_non_solid_enabled{false};
+  float max_sampler_anisotropy{1.0f};
 
 private:
   VkDebugUtilsMessengerEXT debug_messenger_{VK_NULL_HANDLE};

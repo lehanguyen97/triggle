@@ -2,58 +2,55 @@
 
 #include "rhi/rhi.h"
 
-#include <cstdint>
 #include <memory>
-#include <vector>
+#include <string>
 
-enum class VulkanReadbackFormat { Bgra8Srgb, Rgba8Srgb };
-
-struct VulkanSwapchainReadback {
-  uint32_t width{0};
-  uint32_t height{0};
-  uint32_t row_pitch{0};
-  VulkanReadbackFormat format{VulkanReadbackFormat::Bgra8Srgb};
-  std::vector<uint8_t> pixels;
-};
-
-// Version of the public test-capture interface below. Bump whenever the
-// readback semantics or VulkanSwapchainReadback change.
-inline constexpr uint32_t VULKAN_TEST_CAPTURE_VERSION = 1;
+namespace rhi::vulkan {
 
 class VulkanDevice final : public Device {
 public:
-  VulkanDevice();
-  ~VulkanDevice();
+  static std::unique_ptr<VulkanDevice> create(const DeviceDesc& desc, Error& error_out, std::string& message_out);
 
-  void shutdown();
+  ~VulkanDevice() override;
 
-  RDeviceState state() const override;
-  RErr init(void* sdl_window) override;
-  RErr resize(uint32_t w, uint32_t h) override;
-  RBufferHandle create_buffer(const RBufferDesc& desc) override;
-  RTextureHandle create_texture(const RTextureDesc&) override;
-  RSamplerHandle create_sampler(const RSamplerDesc&) override;
-  RShaderHandle create_shader(const RShaderBlob& blob, const RShaderLayout& layout) override;
-  RPipelineHandle create_pipeline(const RPipelineDesc& desc) override;
-  RGroupHandle create_group(uint8_t group, const RGroupResource* res, size_t n) override;
-  RErr upload_buffer(RBufferHandle dst, size_t off, const void* data, size_t size) override;
-  RErr upload_texture(RTextureHandle, uint8_t, uint32_t, uint32_t, uint32_t, uint32_t, const void*) override;
-  RErr destroy(RResourceHandle handle) override;
-  Cmd* acquire_cmd() override;
-  bool acquire_swapchain(RTextureHandle* out) override;
-  RErr submit(Cmd* cmd) override;
-  RErr cancel(Cmd* cmd) override;
-  RErr present() override;
-  int get_index(RResourceHandle) override;
+  Backend backend() const override;
+  void tick() override;
 
-  // Test-capture interface v1 (VULKAN_TEST_CAPTURE_VERSION): snapshot the
-  // just-submitted swapchain image into host RGBA bytes before present.
-  // Repeatable once per submitted frame. Query supports_swapchain_readback()
-  // first; readback_swapchain() returns BadState when readback is unsupported.
-  bool supports_swapchain_readback();
-  RErr readback_swapchain(VulkanSwapchainReadback& readback);
+  Surface create_surface(SDL_Window* window) override;
+  Error resize_surface(Surface surface, uint32_t width, uint32_t height) override;
+  Format surface_format(Surface surface) const override;
+  void destroy(Surface surface) override;
+
+  Buffer create_buffer(const BufferDesc& desc) override;
+  Texture create_texture(const TextureDesc& desc) override;
+  Sampler create_sampler(const SamplerDesc& desc) override;
+  Shader create_shader(const ShaderDesc& desc) override;
+  BindGroupLayout create_bind_group_layout(const BindGroupLayoutDesc& desc) override;
+  BindGroup create_bind_group(const BindGroupDesc& desc) override;
+  GraphicsPipeline create_graphics_pipeline(const GraphicsPipelineDesc& desc) override;
+  ComputePipeline create_compute_pipeline(const ComputePipelineDesc& desc) override;
+
+  void destroy(Buffer buffer) override;
+  void destroy(Texture texture) override;
+  void destroy(Sampler sampler) override;
+  void destroy(Shader shader) override;
+  void destroy(BindGroupLayout layout) override;
+  void destroy(BindGroup group) override;
+  void destroy(GraphicsPipeline pipeline) override;
+  void destroy(ComputePipeline pipeline) override;
+  void destroy(Readback readback) override;
+
+  CommandBuffer* acquire_command_buffer() override;
+  Fence submit(CommandBuffer* cmd) override;
+  Error cancel(CommandBuffer* cmd) override;
+  bool is_signaled(Fence fence) const override;
+  void release(Fence fence) override;
+  ReadbackStatus poll_readback(Readback readback, ReadbackFn on_data) override;
 
 private:
   struct Impl;
+  explicit VulkanDevice(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;
 };
+
+} // namespace rhi::vulkan
